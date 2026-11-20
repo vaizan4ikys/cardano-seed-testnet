@@ -29,7 +29,8 @@
 # uses the same files, so readings that waited while a gateway was away are delivered after the restart.
 # Needs: pipeline/sensor.py --prefix / --kinds, pipeline/server.py --only-listed (the page code of the same branch).
 #
-# TESTED: not yet. Only "bash -n" and --dry-run were run (no chain was used). Neither mode was run for real.
+# TESTED on 20 November 2026 on the VM, local mode, on a real chain: setup, start, status, stop, and the rehearsal of
+# the leader demo (demo.sh) next to it, all steps PASS. NOT tested yet: the Mac -> VM mode (only --dry-run was run).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/experiments/demo
@@ -52,6 +53,10 @@ SENSORS=6                            # sensors per site
 INTERVAL=2                           # seconds between two readings of one sensor
 SEQ_STEP=1000000                     # sequence numbers of site k start at <epoch> + k * SEQ_STEP (never reused after a restart)
 FIRST_BATCH_WAIT=150                 # start: seconds to wait for the first batch of every site (only a warning)
+FIRST_BATCH_POLL=3                   # start: seconds between two looks at the gateway logs
+TIP_TRIES=10; TIP_TRY_WAIT=3         # preflight: up to 10 looks, 3 s apart (30 s), for a new block
+KUPO_MAX_BEHIND=30                   # preflight: Kupo counts as caught up when it is at most 30 slots behind the node
+PAGE_TRIES=20; PAGE_TRY_WAIT=2       # start: up to 20 looks, 2 s apart (40 s), for the page server to answer
 # The sites, one per line:  wallet | id on the chain | name | region | sector | sensor prefix | kinds | sensor port
 SITE_TABLE="C|AGR-MEN-01|Vineyard|Mendrisio|Agriculture|VIN|soil_moisture,temperature,humidity|9121
 D|AGR-MAG-01|Orchard|Magadino plain|Agriculture|ORC|soil_moisture,water_use|9122
@@ -255,19 +260,21 @@ EOP
   fi
 }
 
+# check_registry_exists: the contract must be on the chain already (fresh.sh puts it there), else nobody can be enrolled
+check_registry_exists() {
+  local has_registry
+  if [ $DRY = 1 ]; then ctr "test -f $P0_DIR/registry.ref && echo yes"; return 0; fi
+  has_registry=$(ctr "test -f $P0_DIR/registry.ref && echo yes" | tail -1)
+  [ "$has_registry" = yes ] || stop_here "no registry in the container ($P0_DIR/registry.ref)" \
+    "the chain has no contract yet: run fresh.sh first"
+}
+
 cmd_setup() {
   hr "setup: wallets C, D, E, F and the site file"
-  local has_registry
   local_checks
   sync_files
   find_ctr
-  if [ $DRY = 0 ]; then
-    has_registry=$(ctr "test -f $P0_DIR/registry.ref && echo yes" | tail -1)
-    [ "$has_registry" = yes ] || stop_here "no registry in the container ($P0_DIR/registry.ref)" \
-      "the chain has no contract yet: run fresh.sh first"
-  else
-    ctr "test -f $P0_DIR/registry.ref && echo yes"
-  fi
+  check_registry_exists
   copy_scripts_into_container
   fund_wallets
   enrol_wallets
@@ -317,26 +324,31 @@ preflight_processes() {
   fi
 }
 
-# preflight_chain: the chain makes blocks (waits up to 30 s for a new one) and Kupo is caught up
+# tip_advanced BEFORE AFTER: true when the block number of AFTER is higher. A tip line is "<block> <slot> <progress>";
+# a broken AFTER line counts as "not advanced" (an empty BEFORE line is checked by the caller).
+tip_advanced() { [ "${2%% *}" -gt "${1%% *}" ] 2>/dev/null; }
+
+# preflight_chain: the chain makes blocks (waits up to TIP_TRIES x TIP_TRY_WAIT s for a new one) and Kupo is caught up
 preflight_chain() {
-  local tip1 tip2 i status behind
+  local tip_before tip_after _try status behind
   if [ $DRY = 1 ]; then
     remote tip; remote tip; vmd "cd $VPIPE && ./kupo.sh status"; return 0
   fi
-  tip1=$(remote tip | tail -1); tip2=$tip1
-  for i in 1 2 3 4 5 6 7 8 9 10; do
-    sleep 3
-    tip2=$(remote tip | tail -1)
-    [ "${tip2%% *}" -gt "${tip1%% *}" ] 2>/dev/null && break
+  tip_before=$(remote tip | tail -1); tip_after=$tip_before
+  for _try in $(seq 1 $TIP_TRIES); do
+    sleep $TIP_TRY_WAIT
+    tip_after=$(remote tip | tail -1)
+    tip_advanced "$tip_before" "$tip_after" && break
   done
-  if [ -n "$tip1" ] && [ "${tip2%% *}" -gt "${tip1%% *}" ] 2>/dev/null; then
-    ok "chain tip advancing: block ${tip1%% *} -> ${tip2%% *}"
+  if [ -n "$tip_before" ] && tip_advanced "$tip_before" "$tip_after"; then
+    ok "chain tip advancing: block ${tip_before%% *} -> ${tip_after%% *}"
   else
-    stop_here "chain tip not advancing for 30 s (${tip1:-none} -> ${tip2:-none})" "the chain is stalled: see the README; a fresh chain: fresh.sh"
+    stop_here "chain tip not advancing for $((TIP_TRIES * TIP_TRY_WAIT)) s (${tip_before:-none} -> ${tip_after:-none})" \
+      "the chain is stalled: see the README; a fresh chain: fresh.sh"
   fi
   status=$(vm "cd $VPIPE && ./kupo.sh status")
   behind=$(printf '%s\n' "$status" | sed -n 's/.*behind: *\(-\{0,1\}[0-9]*\) slots.*/\1/p' | tail -1)
-  if [ -n "$behind" ] && [ "$behind" -le 30 ]; then
+  if [ -n "$behind" ] && [ "$behind" -le $KUPO_MAX_BEHIND ]; then
     ok "Kupo running and caught up (behind $behind slots) at $KUPO_URL"
   else
     stop_here "Kupo not ok: $(printf '%s\n' "$status" | tr '\n' ' ' | cut -c1-160)" \
@@ -376,12 +388,12 @@ start_gateway() {
   remote start gw$letter $VPIPE "$cmd" | tail -1
 }
 
-# start_sensors LETTER PORT PREFIX KINDS K: the 6 sensors of one site. K = number of the site (1..4): the sequence
-# numbers start at <epoch> + K * SEQ_STEP, so a restarted sensor never reuses a number. The waiting readings are kept
-# in a queue file with a fixed name per site, so they survive a restart.
+# start_sensors LETTER PORT PREFIX KINDS SITE_NO: the $SENSORS sensors of one site. SITE_NO = number of the site (1..4):
+# the sequence numbers start at <epoch> + SITE_NO * SEQ_STEP, so a restarted sensor never reuses a number. The waiting
+# readings are kept in a queue file with a fixed name per site, so they survive a restart.
 start_sensors() {
-  local letter=$1 port=$2 prefix=$3 kinds=$4 k=$5 cmd seq
-  seq=$(( $(date +%s) + SEQ_STEP * k ))
+  local letter=$1 port=$2 prefix=$3 kinds=$4 site_no=$5 cmd seq
+  seq=$(( $(date +%s) + SEQ_STEP * site_no ))
   cmd="python3 -u sensor.py --sensors $SENSORS --interval $INTERVAL --port $port --prefix $prefix --kinds $kinds"
   cmd="$cmd --outlier-pct 0 --seq-start $seq --queue-file $QUEUE_PREFIX-$letter.jsonl"
   remote start sensors$letter $VPIPE "$cmd" | tail -1
@@ -390,11 +402,16 @@ start_sensors() {
 # page_ok: does the page answer? (asked on the chain host, so no tunnel is needed)
 page_ok() { vm "curl -sf -m 5 $URL/health > /dev/null"; }
 
-# wait_page: wait up to 40 s for the page server
+# wait_page: wait up to PAGE_TRIES x PAGE_TRY_WAIT s (40 s) for the page server; fails when it does not answer
 wait_page() {
-  local i
-  if [ $DRY = 1 ]; then vmd "curl -sf -m 5 $URL/health   (until it answers, at most 40 s)"; return 0; fi
-  for _i in $(seq 1 20); do page_ok && return 0; sleep 2; done
+  local _try
+  if [ $DRY = 1 ]; then
+    vmd "curl -sf -m 5 $URL/health   (until it answers, at most $((PAGE_TRIES * PAGE_TRY_WAIT)) s)"; return 0
+  fi
+  for _try in $(seq 1 $PAGE_TRIES); do
+    page_ok && return 0
+    sleep $PAGE_TRY_WAIT
+  done
   return 1
 }
 
@@ -417,54 +434,46 @@ wait_first_batches() {
       [ "$n" -ge 1 ] || missing="$missing $g"
     done
     [ -z "$missing" ] && { ok "every site has sent a batch"; return 0; }
-    sleep 3; waited=$((waited + 3))
+    sleep $FIRST_BATCH_POLL; waited=$((waited + FIRST_BATCH_POLL))
   done
   say "  WARN  no batch yet from the site(s)$missing after $FIRST_BATCH_WAIT s: see $LOGDIR/gw<letter>.log on $HLBL"
 }
 
 on_int() { say; say "interrupted: stopping what was started"; stop_all; exit 130; }
 
-cmd_start() {
-  local letter id port prefix kinds k=0 name region sector proc
-  hr "start: preflight"
-  local_checks
-  sync_files
-  find_ctr
-  find_kupo_url
-  copy_scripts_into_container
-  preflight_processes
-  preflight_chain
-  preflight_sites
-
-  hr "start: page server, 4 gateways, 4 groups of $SENSORS sensors"
-  trap on_int INT TERM
-  STARTED=1
+# start_processes: the page server, then the gateway and the sensor group of every site (sets RUN, the run directory)
+start_processes() {
+  local letter id port prefix kinds site_no=0
   if [ $DRY = 1 ]; then remote newrun; RUN="$RUNPREFIX-<time>"; else RUN=$(remote newrun | tail -1); fi
   say "  $(start_server)"
   if [ $DRY = 0 ]; then
-    wait_page || stop_here "the page did not answer at $URL within 40 s" "see $LOGDIR/server.log on $HLBL"
+    wait_page || stop_here "the page did not answer at $URL within $((PAGE_TRIES * PAGE_TRY_WAIT)) s" \
+      "see $LOGDIR/server.log on $HLBL"
     ok "the page answers"
   else
     wait_page
   fi
   start_tunnel
   while IFS="|" read -r letter id _name _region _sector prefix kinds port; do
-    k=$((k + 1))
+    site_no=$((site_no + 1))
     say "  $(start_gateway $letter $id $port)"
-    say "  $(start_sensors $letter $port $prefix $kinds $k)"
+    say "  $(start_sensors $letter $port $prefix $kinds $site_no)"
   done <<EOF
 $(sites)
 EOF
-  if [ $DRY = 0 ]; then
-    for proc in server $(for letter in $SITE_LETTERS; do echo gw$letter sensors$letter; done); do
-      remote alive $proc > /dev/null 2>&1 || stop_here "process $proc is not running" "see $LOGDIR/$proc.log on $HLBL"
-    done
-    ok "9 processes run (server, 4 gateways, 4 sensor groups)"
-  fi
-  wait_first_batches
-  trap - INT TERM
-  STARTED=0
+}
 
+# check_processes_alive: every process that was started is still running (a crash right at the start shows here)
+check_processes_alive() {
+  local letter proc
+  for proc in server $(for letter in $SITE_LETTERS; do echo gw$letter sensors$letter; done); do
+    remote alive $proc > /dev/null 2>&1 || stop_here "process $proc is not running" "see $LOGDIR/$proc.log on $HLBL"
+  done
+  ok "9 processes run (server, 4 gateways, 4 sensor groups)"
+}
+
+# say_ready: the last lines of start: where the page is and how to reach it
+say_ready() {
   say
   say "READY. Everything keeps running until: ./sites.sh stop"
   say "  run directory (outboxes) on $HLBL: $RUN     logs: $LOGDIR"
@@ -476,6 +485,28 @@ EOF
   else
     say "  (the ssh tunnel was opened by this script: ssh -N -L $PORT:127.0.0.1:$PORT $CHAIN_HOST; log $TUNNEL_LOG)"
   fi
+}
+
+cmd_start() {
+  hr "start: preflight"
+  local_checks
+  sync_files
+  find_ctr
+  find_kupo_url
+  copy_scripts_into_container
+  preflight_processes
+  preflight_chain
+  preflight_sites
+
+  hr "start: page server, 4 gateways, 4 groups of $SENSORS sensors"
+  trap on_int INT TERM        # Ctrl-C from here on stops what was already started
+  STARTED=1
+  start_processes
+  [ $DRY = 0 ] && check_processes_alive
+  wait_first_batches
+  trap - INT TERM
+  STARTED=0
+  say_ready
 }
 
 # ======================================================================================================
