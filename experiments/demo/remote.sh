@@ -9,8 +9,11 @@
 #   remote.sh count NAME REGEX | lines NAME REGEX [N] | deadcount DIR
 #   remote.sh ctr | tip | portfree PORT
 # Environment: MAGIC (network magic for "tip", default 42).
+#   REMOTE_LOGDIR      log + pid folder (default /tmp/demo-logs; sites.sh uses /tmp/sites-logs)
+#   REMOTE_RUNPREFIX   run folders are <prefix>-<time> (default /tmp/demo-run; sites.sh uses /tmp/sites-run)
 set -u
-LOGDIR=/tmp/demo-logs; PIDFILE=$LOGDIR/pids
+LOGDIR=${REMOTE_LOGDIR:-/tmp/demo-logs}; PIDFILE=$LOGDIR/pids
+RUNPREFIX=${REMOTE_RUNPREFIX:-/tmp/demo-run}
 mkdir -p "$LOGDIR"; touch "$PIDFILE"
 REPO=$HOME/cardano-seed-testnet
 
@@ -48,7 +51,7 @@ stop_wait() {
 }
 
 case "${1:-}" in
-  newrun) d=/tmp/demo-run-$(date +%Y%m%d-%H%M%S); mkdir -p "$d"; echo "$d" > "$LOGDIR/rundir"; echo "$d" ;;
+  newrun) d=$RUNPREFIX-$(date +%Y%m%d-%H%M%S); mkdir -p "$d"; echo "$d" > "$LOGDIR/rundir"; echo "$d" ;;
   rundir) cat "$LOGDIR/rundir" 2>/dev/null ;;
   start)
     name=$2; dir=$3; cmd=$4

@@ -24,8 +24,10 @@ The demo proves four things:
 | `demo.sh` | the demo: `--prepare` before the talk, `--show` in the talk (4 live steps), `--step 6` after; without option the whole rehearsal (steps 0 to 6) |
 | `fresh.sh` | from nothing to a ready demo: new chain, contract, registry, gateway wallets. Tested end to end on 13 November 2026 |
 | `remote.sh` | helper that starts/stops the demo processes, keeps a pid file, counts log lines |
+| `sites.sh` | the presentation dashboard: `setup`, `start`, `stop`, `status` for 4 named sites with 6 live sensors each (see [Presentation dashboard](#presentation-dashboard)) |
 | `in-container/p1-list.sh` | shows who is on the registry list (runs inside the pool-1 container) |
 | `in-container/p1-fund.sh` | funds the wallets of gateway A and B once (used by `fresh.sh`) |
+| `in-container/p1-sites.sh` | makes and funds the wallets C, D, E, F of the four sites once (used by `sites.sh setup`) |
 | `../contract/in-container/p1-enroll.sh`, `p1-revoke.sh` | administrator: add / remove a gateway on the list |
 | `../pipeline/` | sensors, gateway, Kupo script, page server and the page ([README](../pipeline/README.md)) |
 
@@ -77,6 +79,40 @@ The day before, run the rehearsal (`./experiments/demo/demo.sh`, no option) once
 On the Mac the default is `CHAIN_HOST=seedvm`: the scripts run on the Mac and drive the VM `seedvm` over ssh; the page is reached through an ssh tunnel that `demo.sh` opens.
 `CHAIN_HOST=local` forces local mode, `CHAIN_HOST=seedvm` (or another ssh alias) forces ssh mode (defaults: `local` on Linux, `seedvm` on the Mac, see `experiments/demo/host.sh`). `./experiments/demo/demo.sh --open` also opens the page in the Mac browser.
 Everything in the guide below is the same in both modes; only where the logs and the work folders are is different (next section).
+
+## Presentation dashboard
+
+This is a second way to show the system: a dashboard with four named sites (two in Agriculture, two in Energy), 24 live sensors,
+all running until somebody stops them. It uses the same chain, contract and Kupo as the leader demo, but its own wallets (C, D, E, F)
+and its own folder for logs (`/tmp/sites-logs`). **It does not run at the same time as `demo.sh`**: each of them refuses to start while the other one runs.
+
+| wallet | site | region | sector | sensors |
+|---|---|---|---|---|
+| C | `AGR-MEN-01` Vineyard | Mendrisio | Agriculture | `VIN_001` to `VIN_006` |
+| D | `AGR-MAG-01` Orchard | Magadino plain | Agriculture | `ORC_001` to `ORC_006` |
+| E | `ENE-LUG-01` Solar plant | Lugano | Energy | `SOL_001` to `SOL_006` |
+| F | `ENE-BEL-01` Substation | Bellinzona | Energy | `SUB_001` to `SUB_006` |
+
+The id is what goes on the chain. The name, region and sector are only in the site file `experiments/pipeline/sites.json` (the page reads it; git does not track it).
+
+All commands are typed in `~/cardano-seed-testnet` on the VM (local mode). From the Mac, `./experiments/demo/sites.sh` drives `seedvm` over ssh like `demo.sh` does.
+`--dry-run` after any command prints the commands that would run and changes nothing.
+
+1. **Set up, once per chain** (safe to repeat): `./experiments/demo/sites.sh setup`.
+   It makes and funds the wallets C to F (one transaction, 20 ADA + 5 ADA collateral each), puts them on the registry list and writes `sites.json`.
+   It waits for blocks (one funding and four registry changes): expect a few minutes. Not measured yet.
+   After `fresh.sh` (a new chain) run it again: the old wallets and `sites.json` belong to the old chain.
+2. **Start**: `./experiments/demo/sites.sh start`.
+   It checks the chain, Kupo, the registry list, the ports and that no leader demo runs; then it starts the page server, 4 gateways and 4 groups of 6 sensors.
+   It ends with `READY` and the address of the page. Everything keeps running. Start it 5+ minutes before the talk: batches become "final" about 5 minutes after they were written.
+3. **Open the page**: <http://127.0.0.1:8088> inside the VM. From your PC or Mac open an ssh tunnel in a second terminal window (the same as for the leader demo):
+   `ssh -L 8088:127.0.0.1:8088 <user>@<vm-address>` (VirtualBox: `ssh -p 2222 -L 8088:127.0.0.1:8088 <user>@127.0.0.1`).
+   In Mac mode `sites.sh start` opens the tunnel itself.
+4. **Look**: `./experiments/demo/sites.sh status` shows the processes, the chain tip, the last batch of each site and the state of each site on the page.
+5. **Stop**: `./experiments/demo/sites.sh stop`. The sensors stop first, then the gateways (they send their last batch), then the page server. This takes up to a minute.
+
+Logs are in `/tmp/sites-logs/<server|gwC..gwF|sensorsC..sensorsF>.log`, the outboxes in `/tmp/sites-run-<time>/` (on the chain host).
+If a site does not show up: `tail -20 /tmp/sites-logs/gwC.log` (and the same for D, E, F). A leader demo that is still running blocks `start` (`./experiments/demo/demo.sh --step 6` stops it).
 
 ## Settings (environment variables)
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs INSIDE pool 1's container. Phase 1: ENROL a gateway (adds its key hash to the registry list).
-#   P0_DIR=/tmp/p0n ./p1-enroll.sh <magic> A|B
+#   P0_DIR=/tmp/p0n ./p1-enroll.sh <magic> A|B|C|D|E|F
 # The administrator (dedicated admin key) spends the CURRENT registry coin and creates a new one with the new inline
 # datum {"list":[...]} (swap_registry in p0-lib.sh: only the registry coin is spent, the fee comes out of its 5 ADA).
 # The old list is kept, no duplicates; if the gateway is already on the list nothing is changed (idempotent).
@@ -9,14 +9,15 @@
 # registry.history, prints one readable line. If registry.ref points to a coin that is gone, the coin is found by its
 # token and registry.ref is repaired first (registry_coin in p0-lib.sh).
 # p1-revoke.sh runs this same script with P1_ACTION=remove. Keys are never printed.
-# The gateway is A, B or G<number> (a site gateway of experiments/multisite). The demo reads the LAST stdout line
+# The gateway is A, B (leader demo), C to F (the four sites of the presentation dashboard, see
+# experiments/demo/sites.sh) or G<number> (a site gateway of experiments/multisite). The demo reads the LAST stdout line
 # ("OK: ... took N ms"); the notes about resends and repairs go to stderr.
 set -eu
-MAGIC=${1:?usage: p1-enroll.sh <magic> A|B}; GW=${2:?usage: p1-enroll.sh <magic> A|B}
+MAGIC=${1:?usage: p1-enroll.sh <magic> A-F}; GW=${2:?usage: p1-enroll.sh <magic> A-F}
 ACTION=${P1_ACTION:-add}                          # add = enrol, remove = revoke (set by p1-revoke.sh)
 case "$GW" in
-  A|B|G[0-9]*) ;;
-  *) echo "gateway must be A, B or G<number> (a site gateway of experiments/multisite)"; exit 1;;
+  [A-F]|G[0-9]*) ;;
+  *) echo "gateway must be a letter A to F or G<number> (a site gateway of experiments/multisite)"; exit 1;;
 esac
 . /tmp/p0-scripts/p0-lib.sh                       # sets W (= $P0_DIR), cli, registry_coin, swap_registry ...
 START_MS=$(now_ms)
