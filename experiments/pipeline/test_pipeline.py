@@ -1,6 +1,8 @@
 """Tests for the sensor -> gateway pipeline.  Run:  python3 -m unittest -v test_pipeline  (in this folder)"""
 import argparse
+import contextlib
 import hashlib
+import io
 import json
 import os
 import random
@@ -675,6 +677,137 @@ class TestNoReadingLost(TmpDirCase):
         sink.send(json.dumps(reading(seq=1)))
         self.assertEqual(sink.finish(5), 0)
         self.assertEqual((sink.sent, sink.bad), (1, 1))
+
+    # The queue of the sensor: --queue-file and --queue-max -----------------------------------------------------
+
+    def waiting_seqs(self, sink):
+        return [json.loads(line)["seq"] for line in sink.waiting]
+
+    def file_seqs(self, path):
+        return [json.loads(line)["seq"] for line in slurp(path, "r").splitlines()]
+
+    def test_the_queue_file_survives_a_restart(self):
+        port = free_port()
+        path = os.path.join(self.dir, "queue.jsonl")
+        sink = sensor.Sink("127.0.0.1", port, False, queue_file=path)
+        for i in range(1, 6):
+            sink.send(json.dumps(reading(seq=i)))         # nobody listens
+        self.assertEqual(self.file_seqs(path), [1, 2, 3, 4, 5])
+        del sink                                          # the sensor is killed: nothing is finished or flushed
+        sink2 = sensor.Sink("127.0.0.1", port, False, queue_file=path)
+        self.assertEqual(self.waiting_seqs(sink2), [1, 2, 3, 4, 5])
+        gw = self.make()
+        self.serve(gw, port)                              # the gateway starts
+        sink2.send(json.dumps(reading(seq=6)))
+        self.assertEqual(sink2.finish(5), 0)
+        self.assertEqual([r["seq"] for _, r in gw.buf], [1, 2, 3, 4, 5, 6])     # in order
+        self.assertEqual(slurp(path), b"")                # everything is confirmed: nothing is kept
+
+    def test_the_queue_file_keeps_what_is_not_confirmed(self):
+        port = free_port()
+        path = os.path.join(self.dir, "queue.jsonl")
+        sink = sensor.Sink("127.0.0.1", port, False, queue_file=path)
+        sink.send(json.dumps(reading(seq=1)))
+        self.assertEqual(sink.finish(0.1), 1)             # the end of the run, the gateway never came
+        self.assertEqual(self.file_seqs(path), [1])
+
+    def test_a_cut_last_line_of_the_queue_file_is_skipped(self):
+        path = os.path.join(self.dir, "queue.jsonl")
+        first, second = json.dumps(reading(seq=1)), json.dumps(reading(seq=2))
+        with open(path, "w") as f:
+            f.write(first + "\n" + second + "\n" + json.dumps(reading(seq=3))[:20])    # cut by a crash
+        sink = sensor.Sink("127.0.0.1", free_port(), False, queue_file=path)
+        self.assertEqual(self.waiting_seqs(sink), [1, 2])
+        self.assertEqual(self.file_seqs(path), [1, 2])    # the file is clean again: the next line starts a new line
+        sink.send(json.dumps(reading(seq=4)))
+        self.assertEqual(self.file_seqs(path), [1, 2, 4])
+
+    def test_a_missing_queue_file_is_no_problem(self):
+        path = os.path.join(self.dir, "none.jsonl")
+        sink = sensor.Sink("127.0.0.1", free_port(), False, queue_file=path)
+        self.assertEqual(len(sink.waiting), 0)
+
+    def test_the_queue_file_is_written_again_at_most_once_per_second(self):
+        port = free_port()
+        path = os.path.join(self.dir, "queue.jsonl")
+        sink = sensor.Sink("127.0.0.1", port, False, queue_file=path)
+        sink.send(json.dumps(reading(seq=1)))
+        sink.send(json.dumps(reading(seq=2)))
+        with sink.lock:                                   # an answer removes the oldest reading
+            sink.waiting.popleft()
+            sink.file_dirty = True
+        sink.next_save = time.monotonic() + 60            # the file was written just now
+        sink.send(json.dumps(reading(seq=3)))             # so it is not written again yet
+        self.assertEqual(self.file_seqs(path), [1, 2, 3])
+        sink.next_save = 0.0                              # a second has passed
+        sink.save_queue_file()
+        self.assertEqual(self.file_seqs(path), [2, 3])
+
+    def alarm(self, seq):
+        return json.dumps(reading(seq=seq, value=9000))   # 90.00 degrees: outside 10..35
+
+    def normal(self, seq):
+        return json.dumps(reading(seq=seq))
+
+    def full_queue(self, queue_max, lines):
+        """A sink without a gateway that was given the lines; what the sensor printed on stderr."""
+        sink = sensor.Sink("127.0.0.1", free_port(), False, queue_max=queue_max)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            for line in lines:
+                sink.send(line)
+        return sink, err.getvalue()
+
+    def test_a_full_queue_keeps_the_newest_readings_and_all_alarms(self):
+        lines = [self.normal(1), self.alarm(2), self.normal(3), self.normal(4), self.alarm(5),
+                 self.normal(6), self.normal(7), self.normal(8)]
+        sink, err = self.full_queue(5, lines)
+        self.assertEqual(self.waiting_seqs(sink), [2, 5, 6, 7, 8])
+        self.assertEqual((sink.dropped, sink.dropped_alarms), (3, 0))
+        self.assertEqual(err.count("queue full: dropping the oldest normal readings"), 1)   # logged once
+
+    def test_a_queue_of_alarms_drops_the_oldest_alarm(self):
+        sink, err = self.full_queue(2, [self.alarm(1), self.alarm(2), self.alarm(3)])
+        self.assertEqual(self.waiting_seqs(sink), [2, 3])
+        self.assertEqual((sink.dropped, sink.dropped_alarms), (0, 1))
+        self.assertIn("every waiting reading is an alarm", err)
+
+    def test_a_new_normal_reading_does_not_push_out_an_alarm(self):
+        sink, _ = self.full_queue(2, [self.alarm(1), self.alarm(2), self.normal(3)])
+        self.assertEqual(self.waiting_seqs(sink), [1, 2])        # the new normal reading is the one that goes
+        self.assertEqual((sink.dropped, sink.dropped_alarms), (1, 0))
+
+    def test_a_full_queue_never_drops_a_reading_that_was_sent_on_this_connection(self):
+        sink, _ = self.full_queue(3, [self.normal(1), self.normal(2), self.normal(3)])
+        sink.written = 1                                  # reading 1 was sent, its answer is still to come
+        with contextlib.redirect_stderr(io.StringIO()):
+            sink.send(self.normal(4))
+        self.assertEqual(self.waiting_seqs(sink), [1, 3, 4])
+
+    def test_a_full_queue_is_also_cut_in_the_queue_file(self):
+        path = os.path.join(self.dir, "queue.jsonl")
+        sink = sensor.Sink("127.0.0.1", free_port(), False, queue_max=2, queue_file=path)
+        with contextlib.redirect_stderr(io.StringIO()):
+            for i in range(1, 5):
+                sink.send(self.normal(i))
+        self.assertEqual(self.waiting_seqs(sink), [3, 4])
+        self.assertEqual(sink.finish(0.1), 2)
+        self.assertEqual(self.file_seqs(path), [3, 4])
+
+    def test_without_a_queue_file_nothing_is_written(self):
+        sink = sensor.Sink("127.0.0.1", free_port(), False)
+        for i in range(1, 4):
+            sink.send(self.normal(i))
+        self.assertEqual(sink.finish(0.1), 3)
+        self.assertEqual((sink.dropped, sink.dropped_alarms, sink.queue_max), (0, 0, sensor.QUEUE_MAX))
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_is_alarm(self):
+        self.assertFalse(sensor.is_alarm(self.normal(1)))
+        self.assertTrue(sensor.is_alarm(self.alarm(1)))
+        self.assertTrue(sensor.is_alarm(json.dumps(reading(kind="humidity", value=250, scale=10))))   # 25.0 < 30
+        self.assertFalse(sensor.is_alarm(json.dumps(reading(value=1000))))        # 10.00 is the lowest normal value
+        self.assertFalse(sensor.is_alarm("not json"))
 
     def test_check_finds_a_missing_reading(self):
         entries = [{"readings": {("GW01", "AGRI_001", s) for s in (1, 2, 3, 5, 6)}},
