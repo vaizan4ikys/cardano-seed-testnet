@@ -25,6 +25,8 @@
 # Other settings (environment): PORT (page port, default 8088), MAGIC (default 42), P0_DIR (default /tmp/p0n).
 #
 # Logs and pid file: /tmp/sites-logs on the chain host (demo.sh uses /tmp/demo-logs). Outboxes: /tmp/sites-run-<time>/.
+# Each sensor group also keeps its waiting readings in /tmp/sites-logs/queue-<letter>.jsonl. A new run (stop, start)
+# uses the same files, so readings that waited while a gateway was away are delivered after the restart.
 # Needs: pipeline/sensor.py --prefix / --kinds, pipeline/server.py --only-listed (the page code of the same branch).
 #
 # TESTED: not yet. Only "bash -n" and --dry-run were run (no chain was used). Neither mode was run for real.
@@ -40,6 +42,7 @@ MAGIC=${MAGIC:-42}                   # network magic of net 1 (scripts/lib.sh wo
 PORT=${PORT:-$PAGE_PORT}             # port of the page on the chain host (and of the ssh tunnel on the Mac)
 LOGDIR=/tmp/sites-logs               # logs and pid file of the sites (demo.sh uses /tmp/demo-logs)
 RUNPREFIX=/tmp/sites-run             # outbox folders: /tmp/sites-run-<time>
+QUEUE_PREFIX=$LOGDIR/queue           # the sensors keep waiting readings in <prefix>-<letter>.jsonl (same file after a restart)
 DEMO_LOGDIR=/tmp/demo-logs           # the leader demo's pid folder (only looked at, to refuse to start next to it)
 B=100; T=10                          # gateway batch: 100 readings or 10 s (6 sensors every 2 s give ~30 per batch)
 RETRY=5                              # seconds between resends of a pending batch
@@ -374,12 +377,13 @@ start_gateway() {
 }
 
 # start_sensors LETTER PORT PREFIX KINDS K: the 6 sensors of one site. K = number of the site (1..4): the sequence
-# numbers start at <epoch> + K * SEQ_STEP, so a restarted sensor never reuses a number.
+# numbers start at <epoch> + K * SEQ_STEP, so a restarted sensor never reuses a number. The waiting readings are kept
+# in a queue file with a fixed name per site, so they survive a restart.
 start_sensors() {
   local letter=$1 port=$2 prefix=$3 kinds=$4 k=$5 cmd seq
   seq=$(( $(date +%s) + SEQ_STEP * k ))
   cmd="python3 -u sensor.py --sensors $SENSORS --interval $INTERVAL --port $port --prefix $prefix --kinds $kinds"
-  cmd="$cmd --outlier-pct 0 --seq-start $seq"
+  cmd="$cmd --outlier-pct 0 --seq-start $seq --queue-file $QUEUE_PREFIX-$letter.jsonl"
   remote start sensors$letter $VPIPE "$cmd" | tail -1
 }
 

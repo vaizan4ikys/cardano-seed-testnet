@@ -112,6 +112,8 @@ All commands are typed in `~/cardano-seed-testnet` on the VM (local mode). From 
 5. **Stop**: `./experiments/demo/sites.sh stop`. The sensors stop first, then the gateways (they send their last batch), then the page server. This takes up to a minute.
 
 Logs are in `/tmp/sites-logs/<server|gwC..gwF|sensorsC..sensorsF>.log`, the outboxes in `/tmp/sites-run-<time>/` (on the chain host).
+Each sensor group also keeps its waiting readings in `/tmp/sites-logs/queue-<C..F>.jsonl`. The file has the same name in every run, so readings that waited while a gateway was away are delivered after a restart.
+After `fresh.sh` (a new chain) delete these files (`rm -f /tmp/sites-logs/queue-*.jsonl`) so that no old readings are sent to the new chain.
 If a site does not show up: `tail -20 /tmp/sites-logs/gwC.log` (and the same for D, E, F). A leader demo that is still running blocks `start` (`./experiments/demo/demo.sh --step 6` stops it).
 
 ## Settings (environment variables)
