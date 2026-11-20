@@ -17,3 +17,5 @@
 **/gateway-registry/plutus.json
 **/gateway-registry/plutus-applied.json
 **/pipeline/outbox*/
+# site file of the presentation dashboard (written by demo/sites.sh setup: wallet addresses of the current chain)
+**/pipeline/sites.json

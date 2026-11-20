@@ -539,7 +539,15 @@ preflight_gateways_json() {
 
 # No old demo processes, and the ports of the page and of both gateways are free.
 preflight_leftovers_and_ports() {
-  local leftovers port_page port_a port_b
+  local leftovers port_page port_a port_b sites_running
+  # the presentation dashboard (sites.sh) keeps its processes in /tmp/sites-logs; both must not run at the same time
+  sites_running=$(vm "[ -f /tmp/sites-logs/pids ] && REMOTE_LOGDIR=/tmp/sites-logs bash $REPO/experiments/demo/remote.sh list | grep -c ' running'" | tail -1)
+  if [ "${sites_running:-0}" = 0 ]; then
+    ok "the presentation dashboard (sites.sh) is not running on $HLBL"
+  else
+    bad "the presentation dashboard (sites.sh) is running on $HLBL ($sites_running processes)"
+    hint "./sites.sh stop (in experiments/demo), then run the demo again"
+  fi
   leftovers=$(vmx leftovers)
   if [ -z "$leftovers" ]; then
     ok "no leftover demo processes on $HLBL"
