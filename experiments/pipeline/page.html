@@ -312,8 +312,10 @@
   // Chart of readings per minute (inline SVG, drawn at its real pixel size).
   var HIST_H = 300, HIST_PAD = {L: 46, R: 10, T: 12, B: 30};
   var BAR_MAX = 24, BAR_FILL = 0.6, BAR_RADIUS = 4, SEG_GAP = 2;   // mark specs of the dataviz skill
-  var HIST_TICKS = 4, HIST_LABEL_EVERY_MIN = 5, MIN_CHART_W = 320;
-  var SECONDS_PER_MINUTE = 60;
+  var HIST_TICKS = 4, HIST_LABEL_EVERY_MIN = 5, MIN_CHART_W = 320;    // y axis: about 4 grid lines; a time label every 5 minutes
+  var HIST_LABEL_GAP = 8;             // px between an axis label and the plot / the bottom edge
+  var HIST_LABEL_DROP = 4;            // px: moves a y axis number down, so that it is centred on its grid line
+  var HIST_TIP_GAP = 8;               // px between a column and its tooltip
   var INFO_ICON = "<svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 3.6a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4zm1.5 9.4h-3v-1.2h.9v-3.3h-.9V9h2.1v4.3h.9v1.2z\"/></svg>";
 
   var selected = null;       // key of the selected sensor: "sensor|kind" (can be given in the address as #AGRI_001|temperature)
@@ -502,18 +504,18 @@
     var out = [];
     if (!g.name || g.approved === false) out.push("not on the approved list");
     if (g.last_batch_age !== null && g.last_batch_age > STALE_BATCH_FACTOR * s.silent_after) out.push("no new batch for " + dur(g.last_batch_age));
-    mine.forEach(function (x) {
-      var what = x.sensor + " (" + kindName(x.kind) + ")";
-      if (x.silent) out.push(what + " sends no data for " + dur(x.seen_age));
-      else if (x.out_of_range) out.push(what + " out of range: " + x.text + " " + x.unit);
+    mine.forEach(function (sensor) {
+      var what = sensor.sensor + " (" + kindName(sensor.kind) + ")";
+      if (sensor.silent) out.push(what + " sends no data for " + dur(sensor.seen_age));
+      else if (sensor.out_of_range) out.push(what + " out of range: " + sensor.text + " " + sensor.unit);
     });
     return out;
   }
   // One site (= gateway) as the overview needs it. Works with the old fields only (no region, sector, site, status).
   function siteOf(g, s) {
-    var mine = g.name ? s.sensors.filter(function (x) { return x.gateway === g.name; }) : [];
+    var mine = g.name ? s.sensors.filter(function (sensor) { return sensor.gateway === g.name; }) : [];
     var issues = Array.isArray(g.issues) ? g.issues : (g.status ? [] : derivedIssues(g, mine, s));
-    var live = mine.filter(function (x) { return !x.silent; }).length;
+    var live = mine.filter(function (sensor) { return !sensor.silent; }).length;
     return {
       id: g.name, known: !!g.name, address: g.address, region: g.region || null, name: g.site || null, sector: g.sector || null,
       status: g.status || (issues.length ? "issue" : g.last_batch_age === null ? "waiting" : "active"), issues: issues,
@@ -527,17 +529,17 @@
     return s.gateways.filter(function (g) { return g.name || g.batches > 0; }).map(function (g) { return siteOf(g, s); });
   }
   // The big line and the small line of a site: region + site name, or (old gateways.json) just the id.
-  function siteHeading(x) {
-    if (!x.known) return {big: UNKNOWN_SIGNER, sub: short(x.address, ADDRESS_SHOWN)};
-    if (x.region) return {big: x.region, sub: x.name || x.id};
-    return {big: x.id, sub: x.name || ""};
+  function siteHeading(site) {
+    if (!site.known) return {big: UNKNOWN_SIGNER, sub: short(site.address, ADDRESS_SHOWN)};
+    if (site.region) return {big: site.region, sub: site.name || site.id};
+    return {big: site.id, sub: site.name || ""};
   }
-  function siteLabel(x) { return x.name && x.region ? x.name + ", " + x.region : siteHeading(x).big; }
+  function siteLabel(site) { return site.name && site.region ? site.name + ", " + site.region : siteHeading(site).big; }
 
   // information line: one calm line for each site with an issue (nothing at all when everything is fine)
   function renderInfo(sites) {
-    $("ov-info").innerHTML = sites.filter(function (x) { return x.status === "issue"; }).map(function (x) {
-      return "<div class=\"info-line\" role=\"status\">" + INFO_ICON + "<span><b>" + esc(siteLabel(x)) + "</b>: " + esc(x.issues[0] || "needs a look") + "</span></div>";
+    $("ov-info").innerHTML = sites.filter(function (site) { return site.status === "issue"; }).map(function (site) {
+      return "<div class=\"info-line\" role=\"status\">" + INFO_ICON + "<span><b>" + esc(siteLabel(site)) + "</b>: " + esc(site.issues[0] || "needs a look") + "</span></div>";
     }).join("");
   }
 
@@ -546,9 +548,9 @@
     return "<div class=\"box tile\"><div class=\"label\">" + esc(label) + "</div><div class=\"value\">" + valueHtml + "</div><div class=\"note\">" + esc(note) + "</div></div>";
   }
   function renderTiles(s, sites) {
-    var named = sites.filter(function (x) { return x.known; });
-    var active = named.filter(function (x) { return x.status === "active"; }).length;
-    var live = s.sensors.filter(function (x) { return !x.silent; }).length;
+    var named = sites.filter(function (site) { return site.known; });
+    var active = named.filter(function (site) { return site.status === "active"; }).length;
+    var live = s.sensors.filter(function (sensor) { return !sensor.silent; }).length;
     $("ov-tiles").innerHTML =
       tile("Sites active", active + " <small>of " + named.length + "</small>", "sending data to the chain") +
       tile("Sensors live", live + " <small>of " + s.sensors.length + "</small>", "a new reading in the last " + s.silent_after + " s") +
@@ -557,14 +559,14 @@
   }
 
   // one card per site: region, site name, sector, status, small facts
-  function siteCard(x) {
-    var h = siteHeading(x), pill = STATUS_PILL[x.status] || STATUS_PILL.waiting;
-    var chip = x.sector ? "<span class=\"chip " + sectorClass(x.sector) + "\"><i></i>" + esc(x.sector) + "</span>" : "";
-    return "<div class=\"box site\"><div class=\"region\">" + esc(h.big) + "</div>" + (h.sub ? "<div class=\"sitename\">" + esc(h.sub) + "</div>" : "") +
-      "<div class=\"tags\">" + chip + "<span class=\"pill " + pill[0] + "\"" + (x.issues.length ? " title=\"" + esc(x.issues[0]) + "\"" : "") + "><i></i>" + pill[1] + "</span></div>" +
-      "<dl><dt>Sensors</dt><dd>" + x.live + " of " + x.sensors + " live</dd>" +
-      "<dt>Last data</dt><dd>" + (x.age === null ? "none yet" : dur(x.age) + " ago") + "</dd>" +
-      "<dt>Readings stored</dt><dd>" + num(x.readings) + "</dd></dl></div>";
+  function siteCard(site) {
+    var heading = siteHeading(site), pill = STATUS_PILL[site.status] || STATUS_PILL.waiting;
+    var chip = site.sector ? "<span class=\"chip " + sectorClass(site.sector) + "\"><i></i>" + esc(site.sector) + "</span>" : "";
+    return "<div class=\"box site\"><div class=\"region\">" + esc(heading.big) + "</div>" + (heading.sub ? "<div class=\"sitename\">" + esc(heading.sub) + "</div>" : "") +
+      "<div class=\"tags\">" + chip + "<span class=\"pill " + pill[0] + "\"" + (site.issues.length ? " title=\"" + esc(site.issues[0]) + "\"" : "") + "><i></i>" + pill[1] + "</span></div>" +
+      "<dl><dt>Sensors</dt><dd>" + site.live + " of " + site.sensors + " live</dd>" +
+      "<dt>Last data</dt><dd>" + (site.age === null ? "none yet" : dur(site.age) + " ago") + "</dd>" +
+      "<dt>Readings stored</dt><dd>" + num(site.readings) + "</dd></dl></div>";
   }
   function renderSites(sites) {
     $("ov-sites").innerHTML = sites.map(siteCard).join("");
@@ -574,53 +576,60 @@
   function sensorGroups(s) {
     var sectorOf = {}, groups = {};
     s.gateways.forEach(function (g) { if (g.name) sectorOf[g.name] = g.sector || ""; });
-    s.sensors.forEach(function (x) { var k = sectorOf[x.gateway] || ""; (groups[k] = groups[k] || []).push(x); });
-    var names = Object.keys(groups).filter(function (k) { return k !== ""; }).sort(bySector);
+    s.sensors.forEach(function (sensor) { var sector = sectorOf[sensor.gateway] || ""; (groups[sector] = groups[sector] || []).push(sensor); });
+    var names = Object.keys(groups).filter(function (sector) { return sector !== ""; }).sort(bySector);
     if (groups[""]) names.push("");
-    return names.map(function (k) {
-      return {sector: k, title: k || (names.length > 1 ? NO_SECTOR_REST : NO_SECTOR_ALL), sensors: groups[k]};
+    return names.map(function (sector) {
+      return {sector: sector, title: sector || (names.length > 1 ? NO_SECTOR_REST : NO_SECTOR_ALL), sensors: groups[sector]};
     });
   }
   // kinds of a panel: the fixed order of its sector first, then any other kind
   function panelKinds(sector, list) {
     var present = {}, preferred = KINDS_BY_SECTOR[sector] || [];
-    list.forEach(function (x) { present[x.kind] = true; });
-    var rest = Object.keys(present).filter(function (k) { return preferred.indexOf(k) < 0; }).sort();
-    return preferred.filter(function (k) { return present[k]; }).concat(rest);
+    list.forEach(function (sensor) { present[sensor.kind] = true; });
+    var rest = Object.keys(present).filter(function (kind) { return preferred.indexOf(kind) < 0; }).sort();
+    return preferred.filter(function (kind) { return present[kind]; }).concat(rest);
   }
   function fixed(v, decimals) { return v.toLocaleString("en-US", {minimumFractionDigits: decimals, maximumFractionDigits: decimals}); }
   // headline value of one kind: total or average of the latest values of the sensors that are live
   function metric(kind, list) {
-    var all = list.filter(function (x) { return x.kind === kind; });
-    var live = all.filter(function (x) { return !x.silent; });
-    var sum = live.reduce(function (t, x) { return t + x.latest; }, 0);
-    var total = !!KIND_SUM[kind];
-    var d = KIND_DECIMALS.hasOwnProperty(kind) ? KIND_DECIMALS[kind] : DEFAULT_DECIMALS;
-    var value = live.length ? fixed(total ? sum : sum / live.length, d) : "-";
-    var of = live.length === all.length ? plural(all.length, "sensor") : live.length + " of " + plural(all.length, "sensor");
+    var ofKind = list.filter(function (sensor) { return sensor.kind === kind; });
+    var live = ofKind.filter(function (sensor) { return !sensor.silent; });
+    var sum = live.reduce(function (total, sensor) { return total + sensor.latest; }, 0);
+    var isTotal = !!KIND_SUM[kind];
+    var decimals = KIND_DECIMALS.hasOwnProperty(kind) ? KIND_DECIMALS[kind] : DEFAULT_DECIMALS;
+    var value = live.length ? fixed(isTotal ? sum : sum / live.length, decimals) : "-";
+    var sensorsText = live.length === ofKind.length ? plural(ofKind.length, "sensor") : live.length + " of " + plural(ofKind.length, "sensor");
     return "<div class=\"metric\"><div class=\"m-label\">" + esc(KIND_LABEL[kind] || kindName(kind)) + "</div>" +
-      "<div class=\"m-value\">" + value + (live.length ? " <small>" + esc(all[0].unit) + "</small>" : "") + "</div>" +
-      "<div class=\"m-note\">" + (total ? "total of " : "average of ") + of + "</div></div>";
+      "<div class=\"m-value\">" + value + (live.length ? " <small>" + esc(ofKind[0].unit) + "</small>" : "") + "</div>" +
+      "<div class=\"m-note\">" + (isTotal ? "total of " : "average of ") + sensorsText + "</div></div>";
   }
   function renderPanels(s) {
     $("ov-panels").innerHTML = sensorGroups(s).map(function (g) {
       return "<div class=\"box panel " + sectorClass(g.sector) + "\"><h2><i></i>" + esc(g.title) + "</h2><div class=\"metrics\">" +
-        panelKinds(g.sector, g.sensors).map(function (k) { return metric(k, g.sensors); }).join("") + "</div></div>";
+        panelKinds(g.sector, g.sensors).map(function (kind) { return metric(kind, g.sensors); }).join("") + "</div></div>";
     }).join("");
   }
 
   // ---- chart: readings stored per minute, stacked by sector
   var hist = {geom: null, hovering: false, asTable: false};
-  // one series per sector found in the rows (a server without by_sector gives one series "Readings")
+  // one series per sector found in the rows (a server without by_sector gives one series "Readings").
+  // valueOfRow(row) = the number of readings of this series in that row (minute).
   function historySeries(rows) {
-    var keys = [], seen = {};
-    rows.forEach(function (r) { Object.keys(r.by_sector || {}).forEach(function (k) { if (!seen[k]) { seen[k] = true; keys.push(k); } }); });
-    if (!keys.length) return [{name: "Readings", cls: "sec-0", of: function (r) { return r.readings || 0; }}];
-    return keys.sort(bySector).map(function (k) {
-      return {name: k, cls: sectorClass(k), of: function (r) { return (r.by_sector || {})[k] || 0; }};
+    var names = [], seen = {};
+    rows.forEach(function (row) {
+      Object.keys(row.by_sector || {}).forEach(function (sector) {
+        if (seen[sector]) return;
+        seen[sector] = true;
+        names.push(sector);
+      });
+    });
+    if (!names.length) return [{name: "Readings", cls: "sec-0", valueOfRow: function (row) { return row.readings || 0; }}];
+    return names.sort(bySector).map(function (sector) {
+      return {name: sector, cls: sectorClass(sector), valueOfRow: function (row) { return (row.by_sector || {})[sector] || 0; }};
     });
   }
-  function rowTotal(series, r) { return series.reduce(function (t, x) { return t + x.of(r); }, 0); }
+  function rowTotal(series, row) { return series.reduce(function (total, s) { return total + s.valueOfRow(row); }, 0); }
   // a round step for the y axis: 1, 2, 5, 10, 20, 50 ... readings
   function niceStep(max) {
     var raw = Math.max(max / HIST_TICKS, 1), mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), f = raw / mag;
@@ -633,89 +642,108 @@
       "Q" + (x + w) + " " + y + " " + (x + w) + " " + (y + r) + "V" + (y + h) + "Z";
   }
   function renderLegend(series) {
-    $("h-legend").innerHTML = series.length < 2 ? "" : series.map(function (x) {
-      return "<span class=\"" + x.cls + "\"><i></i>" + esc(x.name) + "</span>";
+    $("h-legend").innerHTML = series.length < 2 ? "" : series.map(function (item) {
+      return "<span class=\"" + item.cls + "\"><i></i>" + esc(item.name) + "</span>";
     }).join("");
+  }
+  // y position (in svg pixels) of a value: 0 is the bottom of the plot, geom.top is the top
+  function histY(geom, value) { return geom.pad.T + geom.plotH - value / geom.top * geom.plotH; }
+  // the horizontal grid lines with the numbers of the y axis (the line of 0 is the axis)
+  function historyGrid(geom, step) {
+    var out = [], pad = geom.pad;
+    for (var value = 0; value <= geom.top; value += step) {
+      var y = histY(geom, value).toFixed(1);
+      out.push("<line class=\"" + (value === 0 ? "axis" : "grid") + "\" x1=\"" + pad.L + "\" x2=\"" + (geom.W - pad.R) + "\" y1=\"" + y + "\" y2=\"" + y + "\"/>");
+      out.push("<text x=\"" + (pad.L - HIST_LABEL_GAP) + "\" y=\"" + (Number(y) + HIST_LABEL_DROP) + "\" text-anchor=\"end\">" + num(value) + "</text>");
+    }
+    return out;
+  }
+  // the column of one minute: one segment per sector, stacked from the bottom; a time label under every 5th minute
+  function historyColumn(geom, row, index) {
+    var out = [], pad = geom.pad, stacked = 0;
+    var left = pad.L + index * geom.slot + (geom.slot - geom.barW) / 2;
+    var values = geom.series.map(function (s) { return s.valueOfRow(row); });
+    var topSegment = -1;                                     // the highest segment gets the rounded corners
+    values.forEach(function (v, k) { if (v > 0) topSegment = k; });
+    values.forEach(function (v, k) {
+      if (v <= 0) return;
+      var yTop = histY(geom, stacked + v), yBottom = histY(geom, stacked) - (stacked > 0 ? SEG_GAP : 0);
+      var height = Math.max(yBottom - yTop, 1);
+      stacked += v;
+      out.push(k === topSegment
+        ? "<path class=\"seg " + geom.series[k].cls + "\" d=\"" + roundedTop(left, yTop, geom.barW, height, BAR_RADIUS) + "\"/>"
+        : "<rect class=\"seg " + geom.series[k].cls + "\" x=\"" + left + "\" y=\"" + yTop + "\" width=\"" + geom.barW + "\" height=\"" + height + "\"/>");
+    });
+    if (new Date(row.t * 1000).getUTCMinutes() % HIST_LABEL_EVERY_MIN === 0)
+      out.push("<text x=\"" + (pad.L + (index + 0.5) * geom.slot).toFixed(1) + "\" y=\"" + (HIST_H - HIST_LABEL_GAP) + "\" text-anchor=\"middle\">" + clock(row.t).slice(0, 5) + "</text>");
+    return out;
   }
   // draw the stacked columns, the grid and the axis labels
   function drawHistory(rows, series) {
-    var svg = $("hchart"), P = HIST_PAD, W = Math.max(MIN_CHART_W, Math.round(svg.clientWidth)), H = HIST_H;
-    var n = rows.length, plotW = W - P.L - P.R, plotH = H - P.T - P.B, slot = plotW / n, bw = Math.min(BAR_MAX, slot * BAR_FILL);
-    var totals = rows.map(function (r) { return rowTotal(series, r); });
-    var step = niceStep(Math.max.apply(null, totals)), top = Math.max(Math.ceil(Math.max.apply(null, totals) / step), 1) * step;
-    function Y(v) { return P.T + plotH - v / top * plotH; }
-    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
-    var out = [];
-    for (var v = 0; v <= top; v += step) {
-      var y = Y(v).toFixed(1);
-      out.push("<line class=\"" + (v === 0 ? "axis" : "grid") + "\" x1=\"" + P.L + "\" x2=\"" + (W - P.R) + "\" y1=\"" + y + "\" y2=\"" + y + "\"/>");
-      out.push("<text x=\"" + (P.L - 8) + "\" y=\"" + (Number(y) + 4) + "\" text-anchor=\"end\">" + num(v) + "</text>");
-    }
-    out.push("<g id=\"hhov\"></g>");
-    rows.forEach(function (r, i) {
-      var x0 = P.L + i * slot + (slot - bw) / 2, cum = 0, vals = series.map(function (x) { return x.of(r); });
-      var lastNonZero = -1;
-      vals.forEach(function (q, k) { if (q > 0) lastNonZero = k; });
-      vals.forEach(function (q, k) {
-        if (q <= 0) return;
-        var yTop = Y(cum + q), yBot = Y(cum) - (cum > 0 ? SEG_GAP : 0), h = Math.max(yBot - yTop, 1);
-        cum += q;
-        out.push(k === lastNonZero
-          ? "<path class=\"seg " + series[k].cls + "\" d=\"" + roundedTop(x0, yTop, bw, h, BAR_RADIUS) + "\"/>"
-          : "<rect class=\"seg " + series[k].cls + "\" x=\"" + x0 + "\" y=\"" + yTop + "\" width=\"" + bw + "\" height=\"" + h + "\"/>");
-      });
-      if (new Date(r.t * 1000).getUTCMinutes() % HIST_LABEL_EVERY_MIN === 0)
-        out.push("<text x=\"" + (P.L + (i + 0.5) * slot).toFixed(1) + "\" y=\"" + (H - 8) + "\" text-anchor=\"middle\">" + clock(r.t).slice(0, 5) + "</text>");
-    });
+    var svg = $("hchart"), pad = HIST_PAD, width = Math.max(MIN_CHART_W, Math.round(svg.clientWidth));
+    var count = rows.length, slot = (width - pad.L - pad.R) / count;
+    var biggest = Math.max.apply(null, rows.map(function (r) { return rowTotal(series, r); }));
+    var step = niceStep(biggest);
+    var geom = {rows: rows, series: series, n: count, pad: pad, slot: slot, plotH: HIST_H - pad.T - pad.B, W: width,
+                barW: Math.min(BAR_MAX, slot * BAR_FILL), top: Math.max(Math.ceil(biggest / step), 1) * step};
+    svg.setAttribute("viewBox", "0 0 " + width + " " + HIST_H);
+    var out = historyGrid(geom, step);
+    out.push("<g id=\"hhov\"></g>");                        // the hover band is drawn here, behind the columns
+    rows.forEach(function (row, i) { out = out.concat(historyColumn(geom, row, i)); });
     svg.innerHTML = out.join("");
-    hist.geom = {rows: rows, series: series, n: n, P: P, slot: slot, plotH: plotH, W: W};
+    hist.geom = geom;
   }
   // the same numbers as a table (the accessible twin of the chart; newest minute first)
   function renderHistoryTable(rows, series) {
     var box = $("htable"), keep = box.scrollTop;
     var head = "<tr><th>Minute (UTC)</th>" + series.map(function (x) { return "<th class=\"num\">" + esc(x.name) + "</th>"; }).join("") + "<th class=\"num\">Total</th></tr>";
     var body = rows.slice().reverse().map(function (r) {
-      return "<tr><td>" + clock(r.t).slice(0, 5) + "</td>" + series.map(function (x) { return "<td class=\"num\">" + num(x.of(r)) + "</td>"; }).join("") +
+      return "<tr><td>" + clock(r.t).slice(0, 5) + "</td>" + series.map(function (x) { return "<td class=\"num\">" + num(x.valueOfRow(r)) + "</td>"; }).join("") +
         "<td class=\"num\"><b>" + num(rowTotal(series, r)) + "</b></td></tr>";
     }).join("");
     box.innerHTML = "<table><thead>" + head + "</thead><tbody>" + body + "</tbody></table>";
     box.scrollTop = keep;
   }
   function renderHistory(s) {
-    var h = s.history, rows = h && h.rows;
+    var history = s.history, rows = history && history.rows;
     if (!rows || !rows.length) { $("ov-hist").hidden = true; hist.geom = null; return; }    // older server: no history
     $("ov-hist").hidden = false;
     var series = historySeries(rows);
-    $("h-title").textContent = "Readings stored on the blockchain per minute (last " + (h.minutes || rows.length) + " min)";
+    $("h-title").textContent = "Readings stored on the blockchain per minute (last " + (history.minutes || rows.length) + " min)";
     renderLegend(series);
     if (hist.hovering) return;                  // do not redraw under the mouse
     if (hist.asTable) renderHistoryTable(rows, series); else drawHistory(rows, series);
   }
+  // the tooltip text of one minute: the total, then the value of every sector (top segment first)
+  function historyTipHtml(geom, row) {
+    return "<b>" + num(rowTotal(geom.series, row)) + "</b> readings<br><span class=\"muted\">minute of " + clock(row.t).slice(0, 5) + " UTC</span>" +
+      geom.series.slice().reverse().map(function (s) {
+        return "<div class=\"row " + s.cls + "\"><i></i><b>" + num(s.valueOfRow(row)) + "</b> " + esc(s.name) + "</div>";
+      }).join("");
+  }
   // hover: a band marks the minute under the pointer, the tooltip lists the value of every sector
   function hoverHistory(clientX) {
-    var g = hist.geom;
-    if (!g) return;
-    var svg = $("hchart"), rect = svg.getBoundingClientRect();
-    var i = Math.max(0, Math.min(g.n - 1, Math.floor((clientX - rect.left - g.P.L) / g.slot)));
-    var r = g.rows[i], x0 = g.P.L + i * g.slot;
+    var geom = hist.geom;
+    if (!geom) return;
+    var rect = $("hchart").getBoundingClientRect();
+    var index = Math.max(0, Math.min(geom.n - 1, Math.floor((clientX - rect.left - geom.pad.L) / geom.slot)));
+    var bandLeft = geom.pad.L + index * geom.slot;
     hist.hovering = true;
-    $("hhov").innerHTML = "<rect class=\"band\" x=\"" + x0.toFixed(1) + "\" y=\"" + g.P.T + "\" width=\"" + g.slot.toFixed(1) + "\" height=\"" + g.plotH + "\"/>";
+    $("hhov").innerHTML = "<rect class=\"band\" x=\"" + bandLeft.toFixed(1) + "\" y=\"" + geom.pad.T + "\" width=\"" + geom.slot.toFixed(1) + "\" height=\"" + geom.plotH + "\"/>";
     var tip = $("htip");
-    tip.innerHTML = "<b>" + num(rowTotal(g.series, r)) + "</b> readings<br><span class=\"muted\">minute of " + clock(r.t).slice(0, 5) + " UTC</span>" +
-      g.series.slice().reverse().map(function (x) {
-        return "<div class=\"row " + x.cls + "\"><i></i><b>" + num(x.of(r)) + "</b> " + esc(x.name) + "</div>";
-      }).join("");
+    tip.innerHTML = historyTipHtml(geom, geom.rows[index]);
     tip.style.display = "block";
-    var box = $("ov-hist").getBoundingClientRect(), cx = rect.left - box.left + x0 + g.slot / 2;
-    var left = cx + g.slot / 2 + 8;
-    if (left + tip.offsetWidth > box.width) left = cx - g.slot / 2 - 8 - tip.offsetWidth;
+    // the tooltip sits right of the band; at the right edge of the box it moves to the left of it
+    var box = $("ov-hist").getBoundingClientRect(), bandMiddle = rect.left - box.left + bandLeft + geom.slot / 2;
+    var left = bandMiddle + geom.slot / 2 + HIST_TIP_GAP;
+    if (left + tip.offsetWidth > box.width) left = bandMiddle - geom.slot / 2 - HIST_TIP_GAP - tip.offsetWidth;
     tip.style.left = Math.max(0, left) + "px";
-    tip.style.top = (rect.top - box.top + g.P.T) + "px";
+    tip.style.top = (rect.top - box.top + geom.pad.T) + "px";
   }
   function hoverHistoryEnd() {
     hist.hovering = false;
     $("htip").style.display = "none";
-    var h = $("hhov"); if (h) h.innerHTML = "";
+    var band = $("hhov"); if (band) band.innerHTML = "";
     if (last) render(last);
   }
   $("hchart").addEventListener("mousemove", function (e) { hoverHistory(e.clientX); });
