@@ -167,7 +167,10 @@ Where a reading could get lost between the sensor and the chain, and what preven
   exactly once), the chain down for 30 tries, a sensor started before its gateway, resends. On the VM (20 November 2026,
   real chain, GW01 with 10 sensors, T = 10 s): pool 1 (node and Kupo) paused for 3 minutes; the waiting batch failed at least
   12 times, then went through; nothing went to `dead/`. `check_batches.py`: 209 batches, 20,788 readings, 0 lost, 0 twice,
-  no sequence number missing. A `kill -9` on the real chain is still to do (the first try killed the wrong process).
+  no sequence number missing. Second run on a new chain (same day, 13 minutes of sensors): `kill -9` of the gateway with 5
+  readings waiting in `buffer.jsonl`; the restart 30 s later logged `5 reading(s) from buffer.jsonl put back`; pool 1 paused
+  for 3 minutes again (one batch failed 12 times, then went through). The sensors: 7,816 readings confirmed, 0 not
+  confirmed; `check_batches.py`: 79 batches final, 7,816 readings, 0 lost, 0 twice, no sequence number missing.
 
 ## The gateway: from "sent" to "final"
 
