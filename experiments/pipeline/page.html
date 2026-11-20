@@ -3,42 +3,44 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sensor data on the blockchain</title>
+<title>CyberTel - sensor data on a private blockchain</title>
 <style>
   :root {
     --bg: #f6f7f9; --panel: #ffffff; --text: #1c2430; --muted: #5d6877; --line: #dde1e7;
     --accent: #2457c5; --ok: #1b7f4b; --ok-bg: #e0f3e8; --warn: #915a00; --warn-bg: #fdf0d0;
     --bad: #b3261e; --bad-bg: #fbe3e1; --info-bg: #e6edfb; --bar: #c9d1dc;
+    /* sector colours: categorical slots 1 and 2 of the dataviz palette, validated on the panel colour; grey for other sectors */
+    --sector-a: #2a78d6; --sector-b: #eb6834; --sector-other: #8b95a3;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #12161c; --panel: #1b2129; --text: #e4e8ee; --muted: #9aa5b4; --line: #2e3744;
       --accent: #7ea6ff; --ok: #5fd08f; --ok-bg: #173325; --warn: #f0b84d; --warn-bg: #3a2d10;
       --bad: #ff8a80; --bad-bg: #3d1c1a; --info-bg: #1d2b47; --bar: #38424f;
+      --sector-a: #3987e5; --sector-b: #d95926; --sector-other: #7d8898;
     }
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
          font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 12px 20px 0; }
+  header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 20px; }
   .top { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
   header h1 { font-size: 18px; margin: 0 8px 0 0; font-weight: 650; }
-  .kpi { display: flex; flex-direction: column; line-height: 1.2; }
-  .kpi small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
-  .kpi b { font-size: 17px; font-variant-numeric: tabular-nums; }
   .conn { margin-left: auto; font-size: 13px; color: var(--muted); }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--bar); margin-right: 6px; }
   .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
-  /* second header row: three big view buttons on the left, the phase of the live demo on the right */
-  .row2 { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 14px 0; }
-  nav { display: flex; gap: 10px; }
-  nav button { font: inherit; font-size: 17px; font-weight: 650; min-width: 132px; padding: 12px 22px; border-radius: 10px;
-               background: var(--bg); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
+  /* layout: the four view buttons stacked on the left, the view on the right */
+  .layout { max-width: 1680px; margin: 0 auto; padding: 16px 20px 40px; display: grid;
+            grid-template-columns: 188px minmax(0, 1fr); gap: 0 24px; align-items: start; }
+  nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 10px; }
+  nav button { font: inherit; font-size: 17px; font-weight: 650; width: 100%; padding: 14px 18px; text-align: left;
+               border-radius: 10px; background: var(--panel); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
   nav button:hover { border-color: var(--accent); }
   nav button.on { background: var(--accent); border-color: var(--accent); color: var(--panel); }
   nav button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  .phase { flex: 0 1 560px; min-height: 64px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px;
+  .phase { min-height: 64px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px;
            background: var(--bg); display: flex; flex-direction: column; justify-content: center; }
+  .phase.idle { display: none; }
   .phase.live { background: var(--info-bg); border-color: var(--accent); }
   .phase .label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); display: flex;
                   align-items: center; gap: 8px; }
@@ -51,8 +53,67 @@
   .phase .detail { font-size: 14px; color: var(--muted); }
   @keyframes blink { 50% { opacity: .25; } }
   @media (prefers-reduced-motion: reduce) { .phase.live .label .live-dot { animation: none; } }
-  @media (max-width: 760px) { nav button { min-width: 0; flex: 1; padding: 10px 8px; } .phase { flex-basis: 100%; } }
-  main { max-width: 1280px; margin: 0 auto; padding: 16px 20px 40px; }
+  main { min-width: 0; }
+  /* ---- Overview. Sector colours: blue + orange, checked with the dataviz validator (light and dark, see :root) ---- */
+  .sec-0 { --sector: var(--sector-a); } .sec-1 { --sector: var(--sector-b); } .sec-x { --sector: var(--sector-other); }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .info-line { display: flex; gap: 10px; align-items: flex-start; background: var(--info-bg); border: 1px solid var(--line);
+               border-radius: 8px; padding: 9px 14px; margin-bottom: 8px; font-size: 15px; }
+  .info-line svg { flex: none; width: 18px; height: 18px; margin-top: 2px; fill: var(--accent); }
+  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .tile { padding: 14px 18px 12px; }
+  .tile .label { font-size: 15px; font-weight: 600; color: var(--muted); }
+  .tile .value { font-size: clamp(38px, 3.4vw, 60px); font-weight: 650; line-height: 1.1; margin: 4px 0 2px; }
+  .tile .value small { font-size: .42em; font-weight: 500; color: var(--muted); }
+  .tile .note { font-size: 13px; color: var(--muted); }
+  .sites { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+  .site { padding: 16px 18px 14px; }
+  .site .region { font-size: clamp(24px, 2vw, 34px); font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; }
+  .site .sitename { font-size: 17px; margin-top: 4px; }
+  .site .tags { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 10px 0 12px; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 2px 11px 2px 9px; }
+  .chip i, .legend i { width: 10px; height: 10px; border-radius: 3px; background: var(--sector); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 11px; border-radius: 12px; font-size: 14px; font-weight: 650; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .site dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; font-size: 14.5px; }
+  .site dt { color: var(--muted); } .site dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 14px; margin-bottom: 16px; }
+  .panel { padding: 14px 18px 16px; }
+  .panel h2 { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; font-size: 18px; }
+  .panel h2 i { width: 12px; height: 12px; border-radius: 3px; background: var(--sector); }
+  .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
+  .metric .m-label { font-size: 14px; color: var(--muted); }
+  .metric .m-value { font-size: clamp(26px, 2.2vw, 36px); font-weight: 650; line-height: 1.15; }
+  .metric .m-value small { font-size: .5em; font-weight: 500; color: var(--muted); margin-left: 3px; }
+  .metric .m-note { font-size: 12.5px; color: var(--muted); }
+  .hist { padding: 14px 18px 12px; position: relative; }
+  .hist-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-bottom: 6px; }
+  .hist-head h2 { margin: 0; font-size: 17px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-left: auto; font-size: 14px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  button.link { font: inherit; font-size: 13px; padding: 2px 10px; border: 1px solid var(--line); color: var(--text); background: none; border-radius: 6px; cursor: pointer; }
+  button.link:hover { border-color: var(--accent); }
+  #hchart { width: 100%; height: 300px; display: block; cursor: crosshair; touch-action: pan-y; }
+  #hchart text { fill: var(--muted); font-size: 12px; font-family: inherit; }
+  #hchart .grid { stroke: var(--line); stroke-width: 1; }
+  #hchart .axis { stroke: var(--bar); stroke-width: 1; }
+  #hchart .seg { fill: var(--sector); }
+  #hchart .band { fill: var(--line); opacity: .55; }
+  #htip { position: absolute; display: none; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
+          border-radius: 6px; padding: 7px 10px; font-size: 13px; box-shadow: 0 2px 10px rgba(0,0,0,.18); white-space: nowrap; z-index: 4; }
+  #htip b { font-size: 15px; font-variant-numeric: tabular-nums; }
+  #htip .row { display: flex; align-items: center; gap: 7px; }
+  #htip .row i { width: 12px; height: 3px; border-radius: 2px; background: var(--sector); }
+  #htable { display: none; max-height: 300px; overflow: auto; }
+  .hist.table #htable { display: block; } .hist.table #hchart { display: none; }
+  @media (min-width: 1100px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (min-width: 1200px) { .sites { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; padding: 12px 14px 32px; }
+    nav { position: static; flex-direction: row; margin-bottom: 14px; }
+    nav button { flex: 1; text-align: center; padding: 10px 6px; font-size: 15px; }
+  }
+  @media (max-width: 560px) { .tiles, .sites, .metrics { grid-template-columns: 1fr; } }
   .tab { display: none; } .tab.on { display: block; }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 16px; padding: 14px 16px; }
   h2 { font-size: 16px; margin: 0 0 4px; }
@@ -117,29 +178,45 @@
 <body>
 <header>
   <div class="top">
-    <h1>Sensor data on the blockchain</h1>
-    <div class="kpi"><small>Sensors live</small><b id="k-live">-</b></div>
-    <div class="kpi"><small>Readings stored permanently</small><b id="k-final">-</b></div>
-    <div class="kpi"><small>Approved gateways</small><b id="k-gw">-</b></div>
+    <h1>CyberTel · sensor data on a private blockchain</h1>
     <div class="conn" id="conn">-</div>
-  </div>
-  <div class="row2">
-    <nav aria-label="Views">
-      <button data-tab="sensors" class="on">Sensors</button>
-      <button data-tab="trust">Trust</button>
-      <button data-tab="details">Details</button>
-    </nav>
-    <div class="phase" id="phase" aria-live="polite">
-      <div class="label"><span class="live-dot"></span><span id="phase-label">Live demo</span><span class="steps" id="phase-steps"></span></div>
-      <div class="title" id="phase-title">No demo running</div>
-      <div class="detail" id="phase-detail">The page shows the chain as it is.</div>
-    </div>
   </div>
 </header>
 <div id="banner" class="banner"></div>
 
+<div class="layout">
+<nav aria-label="Views">
+  <button data-tab="overview" class="on">Overview</button>
+  <button data-tab="sensors">Sensors</button>
+  <button data-tab="trust">Trust</button>
+  <button data-tab="details">Details</button>
+</nav>
+
 <main>
-  <div class="tab on" id="tab-sensors">
+  <div class="phase idle" id="phase" aria-live="polite">
+    <div class="label"><span class="live-dot"></span><span id="phase-label">Live demo</span><span class="steps" id="phase-steps"></span></div>
+    <div class="title" id="phase-title">No demo running</div>
+    <div class="detail" id="phase-detail">The page shows the chain as it is.</div>
+  </div>
+
+  <div class="tab on" id="tab-overview">
+    <div id="ov-info"></div>
+    <div class="tiles" id="ov-tiles"></div>
+    <div class="sites" id="ov-sites"></div>
+    <div class="panels" id="ov-panels"></div>
+    <div class="box hist" id="ov-hist" hidden>
+      <div class="hist-head">
+        <h2 id="h-title">Readings stored on the blockchain per minute</h2>
+        <span class="muted small" id="h-note">times in UTC</span>
+        <div class="legend" id="h-legend"></div>
+        <button class="link" id="h-toggle" type="button">Show as table</button>
+      </div>
+      <svg id="hchart" viewBox="0 0 900 300" role="img" aria-label="Readings stored on the blockchain per minute, stacked by sector"></svg>
+      <div id="htable"></div>
+      <div id="htip"></div>
+    </div>
+  </div>
+  <div class="tab" id="tab-sensors">
     <section id="chartbox">
       <b id="charttitle"></b> <span class="muted small" id="chartnote"></span>
       <div class="facts" id="facts"></div>
@@ -203,15 +280,48 @@
     </section>
   </div>
 </main>
+</div>
 
 <script>
 (function () {
   "use strict";
+  // ------------------------------------------------------------------ constants
+  var TABS = ["overview", "sensors", "trust", "details"];
+  var DEFAULT_TAB = "overview";
+  var POLL_MS = 2000;                 // how often the page asks the server for /api/state
+  var REQUEST_TIMEOUT_MS = 5000;
+  var STALE_BATCH_FACTOR = 2;         // no new batch for more than this many times "silent after" = issue (same rule as the server)
+  // Sectors keep one fixed colour slot (sec-0 blue, sec-1 orange); any other sector gets the grey one.
+  var SECTOR_ORDER = ["Agriculture", "Energy"];
+  var SECTOR_SLOT_OTHER = "sec-x";
+  var NO_SECTOR_ALL = "All sensors";  // panel title when no site has a sector (old gateways.json)
+  var NO_SECTOR_REST = "Other sensors"; // panel title for sensors without a sector next to sensors with one
+  // Headline values of a sector panel: shown in this order, only for kinds that exist.
+  var KINDS_BY_SECTOR = {
+    "Agriculture": ["soil_moisture", "temperature", "humidity", "water_use"],
+    "Energy": ["power", "consumption", "voltage", "frequency"]
+  };
+  var KIND_LABEL = {soil_moisture: "Soil moisture", temperature: "Temperature", humidity: "Humidity", water_use: "Water use",
+                    power: "Power produced", consumption: "Consumption", voltage: "Grid voltage", frequency: "Grid frequency"};
+  var KIND_SUM = {water_use: true, power: true, consumption: true};   // shown as a total; every other kind as an average
+  var KIND_DECIMALS = {frequency: 2, consumption: 0};
+  var DEFAULT_DECIMALS = 1;
+  var STATUS_PILL = {active: ["b-ok", "Active"], issue: ["b-warn", "Issue"], waiting: ["b-plain", "Starting"]};
+  var UNKNOWN_SIGNER = "Unknown signer";
+  var ADDRESS_SHOWN = 18;             // characters of a wallet address shown for an unknown signer
+  // Chart of readings per minute (inline SVG, drawn at its real pixel size).
+  var HIST_H = 300, HIST_PAD = {L: 46, R: 10, T: 12, B: 30};
+  var BAR_MAX = 24, BAR_FILL = 0.6, BAR_RADIUS = 4, SEG_GAP = 2;   // mark specs of the dataviz skill
+  var HIST_TICKS = 4, HIST_LABEL_EVERY_MIN = 5, MIN_CHART_W = 320;
+  var SECONDS_PER_MINUTE = 60;
+  var INFO_ICON = "<svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 3.6a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4zm1.5 9.4h-3v-1.2h.9v-3.3h-.9V9h2.1v4.3h.9v1.2z\"/></svg>";
+
   var selected = null;       // key of the selected sensor: "sensor|kind" (can be given in the address as #AGRI_001|temperature)
   try { if (location.hash.length > 1) selected = decodeURIComponent(location.hash.slice(1)); } catch (e) { selected = null; }
-  var last = null, failed = false, openTx = {}, tab = "sensors";
+  var last = null, failed = false, openTx = {}, tab = DEFAULT_TAB;
   var demoTabKey = "";       // step and tab of the live demo that the page last switched to (switch only on a change)
-  try { var q = /[?&]tab=(sensors|trust|details)/.exec(location.search); if (q) tab = q[1]; } catch (e) {}
+  if (selected) tab = "sensors";      // an address with #sensor|kind opens that sensor
+  try { var q = /[?&]tab=(overview|sensors|trust|details)/.exec(location.search); if (q) tab = q[1]; } catch (e) {}
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -246,16 +356,9 @@
 
   // ------------------------------------------------------------------ header
   function renderTop(s) {
-    var live = 0, total = s.sensors.length;
-    s.sensors.forEach(function (x) { if (!x.silent) live++; });
-    $("k-live").textContent = live + " of " + total;
-    $("k-final").textContent = s.counts.final_readings;
-    var ap = 0, known = false, n = 0;
-    s.gateways.forEach(function (g) { if (g.name) { n++; if (g.approved === true) ap++; if (g.approved !== null) known = true; } });
-    $("k-gw").textContent = known ? ap + " of " + n : "-";
     var ok = s.tip && !s.tip_error && s.kupo.ok;
     $("conn").innerHTML = "<span class=\"dot " + (ok ? "ok" : "bad") + "\"></span>" +
-      (ok ? "Blockchain connected · block " + s.tip.block : "Blockchain not reachable");
+      (ok ? "Blockchain connected · block " + s.tip.block + (s.tip.age === undefined ? "" : " · last block " + dur(s.tip.age) + " ago") : "Blockchain not reachable");
     $("fd").textContent = s.final_depth; $("sa").textContent = s.silent_after;
   }
 
@@ -382,6 +485,259 @@
     }).join("");
   }
 
+  // ------------------------------------------------------------------ overview tab
+  function num(n) { return Number(n).toLocaleString("en-US"); }
+  function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
+  // colour slot of a sector: sec-0 / sec-1 for the two fixed sectors, grey (sec-x) for any other
+  function sectorClass(name) {
+    var i = SECTOR_ORDER.indexOf(name);
+    return i >= 0 ? "sec-" + i : SECTOR_SLOT_OTHER;
+  }
+  // fixed sectors first in their fixed order, then the rest by name
+  function sectorRank(name) { var i = SECTOR_ORDER.indexOf(name); return i >= 0 ? i : SECTOR_ORDER.length; }
+  function bySector(a, b) { return sectorRank(a) - sectorRank(b) || (a < b ? -1 : a > b ? 1 : 0); }
+
+  // Issues found by the page itself. Only used when the server is older and gives no "status" / "issues".
+  function derivedIssues(g, mine, s) {
+    var out = [];
+    if (!g.name || g.approved === false) out.push("not on the approved list");
+    if (g.last_batch_age !== null && g.last_batch_age > STALE_BATCH_FACTOR * s.silent_after) out.push("no new batch for " + dur(g.last_batch_age));
+    mine.forEach(function (x) {
+      var what = x.sensor + " (" + kindName(x.kind) + ")";
+      if (x.silent) out.push(what + " sends no data for " + dur(x.seen_age));
+      else if (x.out_of_range) out.push(what + " out of range: " + x.text + " " + x.unit);
+    });
+    return out;
+  }
+  // One site (= gateway) as the overview needs it. Works with the old fields only (no region, sector, site, status).
+  function siteOf(g, s) {
+    var mine = g.name ? s.sensors.filter(function (x) { return x.gateway === g.name; }) : [];
+    var issues = Array.isArray(g.issues) ? g.issues : (g.status ? [] : derivedIssues(g, mine, s));
+    var live = mine.filter(function (x) { return !x.silent; }).length;
+    return {
+      id: g.name, known: !!g.name, address: g.address, region: g.region || null, name: g.site || null, sector: g.sector || null,
+      status: g.status || (issues.length ? "issue" : g.last_batch_age === null ? "waiting" : "active"), issues: issues,
+      sensors: typeof g.sensors === "number" ? g.sensors : mine.length,
+      live: typeof g.sensors_live === "number" ? g.sensors_live : live,
+      readings: g.readings, age: g.last_batch_age
+    };
+  }
+  // All sites to show: every known gateway, and a signer that is not known only when it has sent something.
+  function buildSites(s) {
+    return s.gateways.filter(function (g) { return g.name || g.batches > 0; }).map(function (g) { return siteOf(g, s); });
+  }
+  // The big line and the small line of a site: region + site name, or (old gateways.json) just the id.
+  function siteHeading(x) {
+    if (!x.known) return {big: UNKNOWN_SIGNER, sub: short(x.address, ADDRESS_SHOWN)};
+    if (x.region) return {big: x.region, sub: x.name || x.id};
+    return {big: x.id, sub: x.name || ""};
+  }
+  function siteLabel(x) { return x.name && x.region ? x.name + ", " + x.region : siteHeading(x).big; }
+
+  // information line: one calm line for each site with an issue (nothing at all when everything is fine)
+  function renderInfo(sites) {
+    $("ov-info").innerHTML = sites.filter(function (x) { return x.status === "issue"; }).map(function (x) {
+      return "<div class=\"info-line\" role=\"status\">" + INFO_ICON + "<span><b>" + esc(siteLabel(x)) + "</b>: " + esc(x.issues[0] || "needs a look") + "</span></div>";
+    }).join("");
+  }
+
+  // the four tiles on top
+  function tile(label, valueHtml, note) {
+    return "<div class=\"box tile\"><div class=\"label\">" + esc(label) + "</div><div class=\"value\">" + valueHtml + "</div><div class=\"note\">" + esc(note) + "</div></div>";
+  }
+  function renderTiles(s, sites) {
+    var named = sites.filter(function (x) { return x.known; });
+    var active = named.filter(function (x) { return x.status === "active"; }).length;
+    var live = s.sensors.filter(function (x) { return !x.silent; }).length;
+    $("ov-tiles").innerHTML =
+      tile("Sites active", active + " <small>of " + named.length + "</small>", "sending data to the chain") +
+      tile("Sensors live", live + " <small>of " + s.sensors.length + "</small>", "a new reading in the last " + s.silent_after + " s") +
+      tile("Readings on the blockchain", num(s.counts.readings), "written into blocks") +
+      tile("Stored permanently", num(s.counts.final_readings), "final, " + s.final_depth + " blocks deep");
+  }
+
+  // one card per site: region, site name, sector, status, small facts
+  function siteCard(x) {
+    var h = siteHeading(x), pill = STATUS_PILL[x.status] || STATUS_PILL.waiting;
+    var chip = x.sector ? "<span class=\"chip " + sectorClass(x.sector) + "\"><i></i>" + esc(x.sector) + "</span>" : "";
+    return "<div class=\"box site\"><div class=\"region\">" + esc(h.big) + "</div>" + (h.sub ? "<div class=\"sitename\">" + esc(h.sub) + "</div>" : "") +
+      "<div class=\"tags\">" + chip + "<span class=\"pill " + pill[0] + "\"" + (x.issues.length ? " title=\"" + esc(x.issues[0]) + "\"" : "") + "><i></i>" + pill[1] + "</span></div>" +
+      "<dl><dt>Sensors</dt><dd>" + x.live + " of " + x.sensors + " live</dd>" +
+      "<dt>Last data</dt><dd>" + (x.age === null ? "none yet" : dur(x.age) + " ago") + "</dd>" +
+      "<dt>Readings stored</dt><dd>" + num(x.readings) + "</dd></dl></div>";
+  }
+  function renderSites(sites) {
+    $("ov-sites").innerHTML = sites.map(siteCard).join("");
+  }
+
+  // sector panels: sensors grouped by the sector of their site (key "" = no sector)
+  function sensorGroups(s) {
+    var sectorOf = {}, groups = {};
+    s.gateways.forEach(function (g) { if (g.name) sectorOf[g.name] = g.sector || ""; });
+    s.sensors.forEach(function (x) { var k = sectorOf[x.gateway] || ""; (groups[k] = groups[k] || []).push(x); });
+    var names = Object.keys(groups).filter(function (k) { return k !== ""; }).sort(bySector);
+    if (groups[""]) names.push("");
+    return names.map(function (k) {
+      return {sector: k, title: k || (names.length > 1 ? NO_SECTOR_REST : NO_SECTOR_ALL), sensors: groups[k]};
+    });
+  }
+  // kinds of a panel: the fixed order of its sector first, then any other kind
+  function panelKinds(sector, list) {
+    var present = {}, preferred = KINDS_BY_SECTOR[sector] || [];
+    list.forEach(function (x) { present[x.kind] = true; });
+    var rest = Object.keys(present).filter(function (k) { return preferred.indexOf(k) < 0; }).sort();
+    return preferred.filter(function (k) { return present[k]; }).concat(rest);
+  }
+  function fixed(v, decimals) { return v.toLocaleString("en-US", {minimumFractionDigits: decimals, maximumFractionDigits: decimals}); }
+  // headline value of one kind: total or average of the latest values of the sensors that are live
+  function metric(kind, list) {
+    var all = list.filter(function (x) { return x.kind === kind; });
+    var live = all.filter(function (x) { return !x.silent; });
+    var sum = live.reduce(function (t, x) { return t + x.latest; }, 0);
+    var total = !!KIND_SUM[kind];
+    var d = KIND_DECIMALS.hasOwnProperty(kind) ? KIND_DECIMALS[kind] : DEFAULT_DECIMALS;
+    var value = live.length ? fixed(total ? sum : sum / live.length, d) : "-";
+    var of = live.length === all.length ? plural(all.length, "sensor") : live.length + " of " + plural(all.length, "sensor");
+    return "<div class=\"metric\"><div class=\"m-label\">" + esc(KIND_LABEL[kind] || kindName(kind)) + "</div>" +
+      "<div class=\"m-value\">" + value + (live.length ? " <small>" + esc(all[0].unit) + "</small>" : "") + "</div>" +
+      "<div class=\"m-note\">" + (total ? "total of " : "average of ") + of + "</div></div>";
+  }
+  function renderPanels(s) {
+    $("ov-panels").innerHTML = sensorGroups(s).map(function (g) {
+      return "<div class=\"box panel " + sectorClass(g.sector) + "\"><h2><i></i>" + esc(g.title) + "</h2><div class=\"metrics\">" +
+        panelKinds(g.sector, g.sensors).map(function (k) { return metric(k, g.sensors); }).join("") + "</div></div>";
+    }).join("");
+  }
+
+  // ---- chart: readings stored per minute, stacked by sector
+  var hist = {geom: null, hovering: false, asTable: false};
+  // one series per sector found in the rows (a server without by_sector gives one series "Readings")
+  function historySeries(rows) {
+    var keys = [], seen = {};
+    rows.forEach(function (r) { Object.keys(r.by_sector || {}).forEach(function (k) { if (!seen[k]) { seen[k] = true; keys.push(k); } }); });
+    if (!keys.length) return [{name: "Readings", cls: "sec-0", of: function (r) { return r.readings || 0; }}];
+    return keys.sort(bySector).map(function (k) {
+      return {name: k, cls: sectorClass(k), of: function (r) { return (r.by_sector || {})[k] || 0; }};
+    });
+  }
+  function rowTotal(series, r) { return series.reduce(function (t, x) { return t + x.of(r); }, 0); }
+  // a round step for the y axis: 1, 2, 5, 10, 20, 50 ... readings
+  function niceStep(max) {
+    var raw = Math.max(max / HIST_TICKS, 1), mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), f = raw / mag;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag;
+  }
+  // path of a bar segment with rounded top corners and a square bottom
+  function roundedTop(x, y, w, h, r) {
+    r = Math.min(r, h, w / 2);
+    return "M" + x + " " + (y + h) + "V" + (y + r) + "Q" + x + " " + y + " " + (x + r) + " " + y + "H" + (x + w - r) +
+      "Q" + (x + w) + " " + y + " " + (x + w) + " " + (y + r) + "V" + (y + h) + "Z";
+  }
+  function renderLegend(series) {
+    $("h-legend").innerHTML = series.length < 2 ? "" : series.map(function (x) {
+      return "<span class=\"" + x.cls + "\"><i></i>" + esc(x.name) + "</span>";
+    }).join("");
+  }
+  // draw the stacked columns, the grid and the axis labels
+  function drawHistory(rows, series) {
+    var svg = $("hchart"), P = HIST_PAD, W = Math.max(MIN_CHART_W, Math.round(svg.clientWidth)), H = HIST_H;
+    var n = rows.length, plotW = W - P.L - P.R, plotH = H - P.T - P.B, slot = plotW / n, bw = Math.min(BAR_MAX, slot * BAR_FILL);
+    var totals = rows.map(function (r) { return rowTotal(series, r); });
+    var step = niceStep(Math.max.apply(null, totals)), top = Math.max(Math.ceil(Math.max.apply(null, totals) / step), 1) * step;
+    function Y(v) { return P.T + plotH - v / top * plotH; }
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    var out = [];
+    for (var v = 0; v <= top; v += step) {
+      var y = Y(v).toFixed(1);
+      out.push("<line class=\"" + (v === 0 ? "axis" : "grid") + "\" x1=\"" + P.L + "\" x2=\"" + (W - P.R) + "\" y1=\"" + y + "\" y2=\"" + y + "\"/>");
+      out.push("<text x=\"" + (P.L - 8) + "\" y=\"" + (Number(y) + 4) + "\" text-anchor=\"end\">" + num(v) + "</text>");
+    }
+    out.push("<g id=\"hhov\"></g>");
+    rows.forEach(function (r, i) {
+      var x0 = P.L + i * slot + (slot - bw) / 2, cum = 0, vals = series.map(function (x) { return x.of(r); });
+      var lastNonZero = -1;
+      vals.forEach(function (q, k) { if (q > 0) lastNonZero = k; });
+      vals.forEach(function (q, k) {
+        if (q <= 0) return;
+        var yTop = Y(cum + q), yBot = Y(cum) - (cum > 0 ? SEG_GAP : 0), h = Math.max(yBot - yTop, 1);
+        cum += q;
+        out.push(k === lastNonZero
+          ? "<path class=\"seg " + series[k].cls + "\" d=\"" + roundedTop(x0, yTop, bw, h, BAR_RADIUS) + "\"/>"
+          : "<rect class=\"seg " + series[k].cls + "\" x=\"" + x0 + "\" y=\"" + yTop + "\" width=\"" + bw + "\" height=\"" + h + "\"/>");
+      });
+      if (new Date(r.t * 1000).getUTCMinutes() % HIST_LABEL_EVERY_MIN === 0)
+        out.push("<text x=\"" + (P.L + (i + 0.5) * slot).toFixed(1) + "\" y=\"" + (H - 8) + "\" text-anchor=\"middle\">" + clock(r.t).slice(0, 5) + "</text>");
+    });
+    svg.innerHTML = out.join("");
+    hist.geom = {rows: rows, series: series, n: n, P: P, slot: slot, plotH: plotH, W: W};
+  }
+  // the same numbers as a table (the accessible twin of the chart; newest minute first)
+  function renderHistoryTable(rows, series) {
+    var box = $("htable"), keep = box.scrollTop;
+    var head = "<tr><th>Minute (UTC)</th>" + series.map(function (x) { return "<th class=\"num\">" + esc(x.name) + "</th>"; }).join("") + "<th class=\"num\">Total</th></tr>";
+    var body = rows.slice().reverse().map(function (r) {
+      return "<tr><td>" + clock(r.t).slice(0, 5) + "</td>" + series.map(function (x) { return "<td class=\"num\">" + num(x.of(r)) + "</td>"; }).join("") +
+        "<td class=\"num\"><b>" + num(rowTotal(series, r)) + "</b></td></tr>";
+    }).join("");
+    box.innerHTML = "<table><thead>" + head + "</thead><tbody>" + body + "</tbody></table>";
+    box.scrollTop = keep;
+  }
+  function renderHistory(s) {
+    var h = s.history, rows = h && h.rows;
+    if (!rows || !rows.length) { $("ov-hist").hidden = true; hist.geom = null; return; }    // older server: no history
+    $("ov-hist").hidden = false;
+    var series = historySeries(rows);
+    $("h-title").textContent = "Readings stored on the blockchain per minute (last " + (h.minutes || rows.length) + " min)";
+    renderLegend(series);
+    if (hist.hovering) return;                  // do not redraw under the mouse
+    if (hist.asTable) renderHistoryTable(rows, series); else drawHistory(rows, series);
+  }
+  // hover: a band marks the minute under the pointer, the tooltip lists the value of every sector
+  function hoverHistory(clientX) {
+    var g = hist.geom;
+    if (!g) return;
+    var svg = $("hchart"), rect = svg.getBoundingClientRect();
+    var i = Math.max(0, Math.min(g.n - 1, Math.floor((clientX - rect.left - g.P.L) / g.slot)));
+    var r = g.rows[i], x0 = g.P.L + i * g.slot;
+    hist.hovering = true;
+    $("hhov").innerHTML = "<rect class=\"band\" x=\"" + x0.toFixed(1) + "\" y=\"" + g.P.T + "\" width=\"" + g.slot.toFixed(1) + "\" height=\"" + g.plotH + "\"/>";
+    var tip = $("htip");
+    tip.innerHTML = "<b>" + num(rowTotal(g.series, r)) + "</b> readings<br><span class=\"muted\">minute of " + clock(r.t).slice(0, 5) + " UTC</span>" +
+      g.series.slice().reverse().map(function (x) {
+        return "<div class=\"row " + x.cls + "\"><i></i><b>" + num(x.of(r)) + "</b> " + esc(x.name) + "</div>";
+      }).join("");
+    tip.style.display = "block";
+    var box = $("ov-hist").getBoundingClientRect(), cx = rect.left - box.left + x0 + g.slot / 2;
+    var left = cx + g.slot / 2 + 8;
+    if (left + tip.offsetWidth > box.width) left = cx - g.slot / 2 - 8 - tip.offsetWidth;
+    tip.style.left = Math.max(0, left) + "px";
+    tip.style.top = (rect.top - box.top + g.P.T) + "px";
+  }
+  function hoverHistoryEnd() {
+    hist.hovering = false;
+    $("htip").style.display = "none";
+    var h = $("hhov"); if (h) h.innerHTML = "";
+    if (last) render(last);
+  }
+  $("hchart").addEventListener("mousemove", function (e) { hoverHistory(e.clientX); });
+  $("hchart").addEventListener("mouseleave", hoverHistoryEnd);
+  $("hchart").addEventListener("touchmove", function (e) { if (e.touches.length) hoverHistory(e.touches[0].clientX); }, {passive: true});
+  $("hchart").addEventListener("touchend", hoverHistoryEnd);
+  $("h-toggle").addEventListener("click", function () {
+    hist.asTable = !hist.asTable;
+    $("ov-hist").className = "box hist" + (hist.asTable ? " table" : "");
+    $("h-toggle").textContent = hist.asTable ? "Show as chart" : "Show as table";
+    if (last) renderHistory(last);
+  });
+
+  function renderOverview(s) {
+    var sites = buildSites(s);
+    renderInfo(sites);
+    renderTiles(s, sites);
+    renderSites(sites);
+    renderPanels(s);
+    renderHistory(s);
+  }
+
   // interactive line chart of one sensor (inline SVG, drawn at its real pixel size)
   var hovering = false, geom = null;
   function pickSensor(s) {
@@ -470,7 +826,11 @@
   $("chart").addEventListener("mouseleave", hoverEnd);
   $("chart").addEventListener("touchmove", function (e) { if (e.touches.length) hoverAt(e.touches[0].clientX); }, {passive: true});
   $("chart").addEventListener("touchend", hoverEnd);
-  window.addEventListener("resize", function () { if (last && !hovering) renderChart(last); });
+  window.addEventListener("resize", function () {
+    if (!last) return;
+    if (!hovering) renderChart(last);
+    if (!hist.hovering) renderHistory(last);
+  });
 
   // ------------------------------------------------------------------ live demo phase (posted by demo.sh)
   function renderPhase(s) {
@@ -479,7 +839,7 @@
     var shown = d && !(d.state === "finished" && d.age > 120) && d.age < 600;
     if (!shown) {
       demoTabKey = "";       // the next demo step switches the view again, even if it is the same step as before
-      box.className = "phase";
+      box.className = "phase idle";
       $("phase-label").textContent = "Live demo"; $("phase-steps").innerHTML = "";
       $("phase-title").textContent = "No demo running"; $("phase-detail").textContent = "The page shows the chain as it is.";
       return;
@@ -501,7 +861,8 @@
   function render(s) {
     renderTop(s);
     renderPhase(s);
-    if (tab === "sensors") { renderSensors(s); renderChart(s); }
+    if (tab === "overview") renderOverview(s);
+    else if (tab === "sensors") { renderSensors(s); renderChart(s); }
     else if (tab === "trust") renderTrust(s);
     else renderDetails(s);
     var b = $("banner");
@@ -513,8 +874,8 @@
   // showTab(t, noRender): show view t; noRender when called from inside render (it is drawing already)
   function showTab(t, noRender) {
     tab = t;
-    ["sensors", "trust", "details"].forEach(function (n) { $("tab-" + n).className = "tab" + (n === t ? " on" : ""); });
-    Array.prototype.forEach.call(document.querySelectorAll("nav button"), function (b) { b.className = b.getAttribute("data-tab") === t ? "on" : ""; });
+    TABS.forEach(function (n) { $("tab-" + n).className = "tab" + (n === t ? " on" : ""); });
+    Array.prototype.forEach.call(document.querySelectorAll("nav button"), function (b) { var on = b.getAttribute("data-tab") === t; b.className = on ? "on" : ""; if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
     if (last && !noRender) render(last);
   }
   document.querySelector("nav").addEventListener("click", function (e) {
@@ -538,8 +899,8 @@
   function tick() {
     var req = new XMLHttpRequest();
     req.open("GET", "/api/state");
-    req.timeout = 5000;
-    function next() { setTimeout(tick, 2000); }
+    req.timeout = REQUEST_TIMEOUT_MS;
+    function next() { setTimeout(tick, POLL_MS); }
     req.onload = function () {
       try { last = JSON.parse(req.responseText); failed = false; } catch (e) { failed = true; }
       if (last) render(last);
