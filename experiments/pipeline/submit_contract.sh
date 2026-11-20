@@ -7,7 +7,8 @@
 #
 # Usage:  ./submit_contract.sh <batch-file> [<batch-hash>]       (the hash is given by gateway.py, not used here)
 # Environment (defaults):
-#   GATEWAY=A       which gateway wallet signs: A = on the list, B = not on the list
+#   GATEWAY=A       which gateway wallet signs: A to F (A = on the list, B = not on the list in the leader demo;
+#                   C to F are the four sites of the presentation dashboard, see experiments/demo/sites.sh)
 #   P0_DIR=/tmp/p0n work folder inside the container (the batch is copied to $P0_DIR/batches/)
 #   NET=1           network number: picks the pool container and the network magic (scripts/lib.sh; net 1 = 42)
 # Exit codes: 0 sent, 2 refused for good by the contract (gateway.py puts the batch into dead/),

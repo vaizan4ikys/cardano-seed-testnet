@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs INSIDE pool 1's container. Sends ONE batch file from the gateway program (experiments/pipeline) through the
-# contract as gateway $GATEWAY (A or B; default A) and waits until it is in a block (at most 60 s; before the submit
+# contract as gateway $GATEWAY (a wallet A to F; default A) and waits until it is in a block (at most 60 s; before the submit
 # it may also wait up to 2 x 20 s for a block, see the loop below). While it waits, it
 # sends the same signed transaction again when it is neither in a block nor in the mempool: a block that carried it
 # can be replaced by a block of another pool, and then the transaction is gone (wait_tx in p0-lib.sh; the notes about
@@ -18,6 +18,10 @@
 # "already sent: batch HASH is transaction TXID", or the reason of the failure.
 set -u
 MAGIC=$1; FILE=$2; GW=${GATEWAY:-A}
+case "$GW" in
+  [A-F]|G[0-9]*) ;;
+  *) echo "GATEWAY must be a letter A to F or G<number>, got '$GW'"; exit 1;;
+esac
 . /tmp/p0-scripts/p0-lib.sh                       # sets W (= $P0_DIR), cli, mk_data_tx, submit_tx, wait_tx ...
 BATCH_HASH=$(sha256sum "$FILE" | cut -d' ' -f1)
 mkdir -p sent                                     # sent/<batch hash>.txids: every transaction built for this batch
