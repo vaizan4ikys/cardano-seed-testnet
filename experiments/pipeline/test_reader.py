@@ -3,6 +3,8 @@
 Run:  python3 -m unittest -v test_reader   (in this folder; Python 3.8 or newer)
 """
 import json
+import os
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -533,6 +535,317 @@ class RegistryTest(unittest.TestCase):
         self.assertFalse(reg.poll())
         self.assertEqual(reg.info()["size"], 2)                       # the old list stays
         self.assertIn("down", reg.info()["error"])
+
+
+# ---------------------------------------------------------------- sites: names, status, only-listed, history
+
+SITE_VIN = {"address": ADDR_A, "name": "Vineyard", "region": "Mendrisio", "sector": "Agriculture"}
+SITE_SOL = {"address": ADDR_B, "name": "Solar plant", "region": "Lugano", "sector": "Energy"}
+SITES = {"AGR-MEN-01": SITE_VIN, "ENE-LUG-01": SITE_SOL}
+NOW = 1760000130.0                      # server time in the tests below: 30 s into a minute
+FIRST = 1760000100 - 30 * 60            # start of the oldest minute of the history at NOW
+
+
+class FakeRegistry:
+    """The part of reader.Registry that the Reader uses: approved(address) and info()."""
+
+    def __init__(self, approved_addresses):
+        self.listed = set(approved_addresses)
+
+    def approved(self, address):
+        return address in self.listed
+
+    def info(self):
+        return {"known": True, "size": len(self.listed), "error": None, "age": 0.0}
+
+
+def vineyard_obj(no=1, t0=1760000100, rows=None):
+    """A batch of the vineyard: sensor VIN_001 (soil moisture, code 3, scale 10)."""
+    return make_obj("AGR-MEN-01", no, t0, [["VIN_001", 3, 10, rows or [[0, 345, no]]]])
+
+
+def solar_obj(no=1, t0=1760000100, rows=None, other_rows=None):
+    """A batch of the solar plant: SOL_001 and SOL_002 (power, code 5, scale 10; 1000 = 100.0 kW)."""
+    groups = [["SOL_001", 5, 10, rows or [[0, 1000, no]]]]
+    if other_rows is not None:
+        groups.append(["SOL_002", 5, 10, other_rows])
+    return make_obj("ENE-LUG-01", no, t0, groups)
+
+
+class SiteFileTest(unittest.TestCase):
+    def read(self, text):
+        """load_gateways on a file with this text (None = no file)."""
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "gateways.json")
+            if text is not None:
+                with open(path, "w") as f:
+                    f.write(text)
+            return reader.load_gateways(path)
+
+    def test_old_format(self):
+        got = self.read(json.dumps(GATEWAYS))
+        self.assertEqual(got["GW01"], {"address": ADDR_A, "name": None, "region": None, "sector": None})
+        self.assertEqual(sorted(got), ["GW01", "GW02"])
+
+    def test_site_format(self):
+        got = self.read(json.dumps(SITES))
+        self.assertEqual(list(got), ["AGR-MEN-01", "ENE-LUG-01"])           # file order
+        self.assertEqual(got["AGR-MEN-01"], SITE_VIN)
+
+    def test_missing_texts_become_none_and_bad_entries_are_left_out(self):
+        got = self.read(json.dumps({"A": {"address": ADDR_A, "name": "Only a name"}, "B": {"name": "no address"},
+                                    "C": 5, "D": {"address": ADDR_B, "sector": 7}}))
+        self.assertEqual(got["A"], {"address": ADDR_A, "name": "Only a name", "region": None, "sector": None})
+        self.assertEqual(got["D"]["sector"], None)
+        self.assertEqual(sorted(got), ["A", "D"])
+
+    def test_missing_or_broken_file_gives_nothing(self):
+        self.assertEqual(self.read(None), {})
+        self.assertEqual(self.read("{not json"), {})
+        self.assertEqual(self.read("[1, 2]"), {})
+
+    def test_reader_takes_both_formats(self):
+        for gateways, site in ((GATEWAYS, None), (SITES, "Vineyard")):
+            rd = reader.Reader(FakeKupo(), FakeTip(), gateways=gateways, clock=FakeClock(NOW), log=lambda m: None)
+            row = rd.state()["gateways"][0]
+            self.assertEqual((row["address"], row["site"]), (ADDR_A, site))
+
+
+class SiteStateTest(unittest.TestCase):
+    def setUp(self):
+        self.kupo, self.tip, self.clock = FakeKupo(), FakeTip(), FakeClock(NOW)
+        self.rd = self.make()
+
+    def make(self, **kw):
+        args = dict(gateways=SITES, final_depth=60, window=300, silent_after=90, clock=self.clock,
+                    log=lambda m: None)
+        args.update(kw)
+        return reader.Reader(self.kupo, self.tip, **args)
+
+    def poll(self, rd=None):
+        rd = rd or self.rd
+        self.assertTrue(rd.poll_tip())
+        self.assertTrue(rd.poll_once())
+        return rd.state()
+
+    @staticmethod
+    def row(state, gw_id):
+        return [g for g in state["gateways"] if g["name"] == gw_id][0]
+
+    # ---------------------------------------------------------- the new fields of a gateway row
+
+    def test_site_fields_and_sensor_counts(self):
+        self.kupo.add(4990, "t1", vineyard_obj())
+        self.kupo.add(4991, "t2", solar_obj(other_rows=[[0, 1010, 1]]), owner=ADDR_B)
+        state = self.poll()
+        vin, sol = self.row(state, "AGR-MEN-01"), self.row(state, "ENE-LUG-01")
+        self.assertEqual((vin["site"], vin["region"], vin["sector"]), ("Vineyard", "Mendrisio", "Agriculture"))
+        self.assertEqual((sol["site"], sol["region"], sol["sector"]), ("Solar plant", "Lugano", "Energy"))
+        self.assertEqual((vin["sensors"], vin["sensors_live"]), (1, 1))
+        self.assertEqual((sol["sensors"], sol["sensors_live"]), (2, 2))
+        self.assertEqual((vin["status"], vin["issues"]), ("active", []))
+        self.assertEqual((sol["status"], sol["issues"]), ("active", []))
+        self.assertEqual(vin["name"], "AGR-MEN-01")                  # "name" stays the id
+
+    def test_old_format_rows_have_no_site_fields(self):
+        rd = self.make(gateways=GATEWAYS)
+        self.kupo.add(4990, "t1", make_obj())
+        row = self.poll(rd)["gateways"][0]
+        self.assertEqual((row["name"], row["site"], row["region"], row["sector"]), ("GW01", None, None, None))
+        self.assertEqual((row["sensors"], row["status"]), (1, "active"))
+
+    def test_existing_fields_are_still_there(self):
+        self.kupo.add(4990, "t1", vineyard_obj())
+        state = self.poll()
+        for key in ("server_time", "started", "tip", "tip_error", "kupo", "final_depth", "silent_after", "limits",
+                    "counts", "registry", "gateways", "batches", "sensors", "only_listed", "history"):
+            self.assertIn(key, state)
+        for key in ("name", "address", "batches", "readings", "last_batch_age", "last_slot", "receipts", "approved",
+                    "site", "region", "sector", "sensors", "sensors_live", "status", "issues"):
+            self.assertIn(key, state["gateways"][0])
+        self.assertEqual(state["limits"]["frequency"], [49.8, 50.2])
+        self.assertEqual(state["sensors"][0]["unit"], "%")
+
+    # ---------------------------------------------------------- status and issues
+
+    def test_waiting_until_the_first_batch(self):
+        state = self.poll()
+        for gw_id in SITES:
+            row = self.row(state, gw_id)
+            self.assertEqual((row["status"], row["issues"], row["sensors"], row["sensors_live"]),
+                             ("waiting", [], 0, 0))
+
+    def test_not_approved_is_an_issue_even_before_the_first_batch(self):
+        rd = self.make(registry=FakeRegistry([ADDR_A]))
+        self.kupo.add(4990, "t1", vineyard_obj())
+        state = self.poll(rd)
+        self.assertEqual(self.row(state, "AGR-MEN-01")["status"], "active")
+        sol = self.row(state, "ENE-LUG-01")
+        self.assertEqual((sol["status"], sol["issues"]), ("issue", ["not on the approved list"]))
+        self.kupo.add(4995, "t2", solar_obj(), owner=ADDR_B)
+        sol = self.row(self.poll(rd), "ENE-LUG-01")
+        self.assertEqual((sol["status"], sol["issues"]), ("issue", ["not on the approved list"]))
+
+    def test_unknown_approval_is_no_issue(self):
+        self.kupo.add(4990, "t1", vineyard_obj())
+        row = self.row(self.poll(), "AGR-MEN-01")
+        self.assertIsNone(row["approved"])                          # no registry configured
+        self.assertEqual(row["status"], "active")
+
+    def test_silent_sensor(self):
+        self.kupo.add(4990, "t1", solar_obj(1, other_rows=[[0, 1010, 1]]), owner=ADDR_B)
+        self.poll()
+        self.clock.t += 95
+        # the next batch has no reading of SOL_002
+        self.kupo.add(4995, "t2", solar_obj(2, t0=1760000195, rows=[[0, 1005, 2]]), owner=ADDR_B)
+        sol = self.row(self.poll(), "ENE-LUG-01")
+        self.assertEqual((sol["sensors"], sol["sensors_live"]), (2, 1))
+        self.assertEqual((sol["status"], sol["issues"]), ("issue", ["SOL_002 (power) sends no data for 95 s"]))
+
+    def test_out_of_range_latest_value(self):
+        self.kupo.add(4990, "t1", solar_obj(1, other_rows=[[0, 2600, 1]]), owner=ADDR_B)
+        sol = self.row(self.poll(), "ENE-LUG-01")
+        self.assertEqual((sol["status"], sol["issues"]), ("issue", ["SOL_002 (power) out of range: 260.0 kW"]))
+        self.assertEqual(sol["sensors_live"], 2)                   # out of range is not silent
+
+    def test_back_in_range_clears_the_issue(self):
+        self.kupo.add(4990, "t1", solar_obj(1, other_rows=[[0, 2600, 1]]), owner=ADDR_B)
+        self.poll()
+        self.kupo.add(4995, "t2", solar_obj(2, other_rows=[[0, 1010, 2]]), owner=ADDR_B)
+        self.assertEqual(self.row(self.poll(), "ENE-LUG-01")["status"], "active")
+
+    def test_no_new_batch_for_twice_silent_after(self):
+        self.kupo.add(4990, "t1", vineyard_obj())
+        self.poll()
+        self.clock.t += 2 * 90                                     # exactly 2 x silent_after: not yet
+        row = self.row(self.poll(), "AGR-MEN-01")
+        self.assertFalse([i for i in row["issues"] if i.startswith("no new batch")])
+        self.clock.t += 5
+        row = self.row(self.poll(), "AGR-MEN-01")
+        self.assertEqual(row["issues"][0], "no new batch for 185 s")      # the sensor is silent too, listed after it
+        self.assertEqual(row["status"], "issue")
+
+    def test_issues_come_in_a_fixed_order(self):
+        rd = self.make(registry=FakeRegistry([]))
+        self.kupo.add(4990, "t1", solar_obj(1, other_rows=[[0, 2600, 1]]), owner=ADDR_B)
+        self.poll(rd)
+        self.clock.t += 200
+        issues = self.row(self.poll(rd), "ENE-LUG-01")["issues"]
+        self.assertEqual(issues, ["not on the approved list", "no new batch for 200 s",
+                                  "SOL_001 (power) sends no data for 200 s", "SOL_002 (power) sends no data for 200 s",
+                                  "SOL_002 (power) out of range: 260.0 kW"])
+
+    # ---------------------------------------------------------- only listed
+
+    def add_stranger(self, t0=1760000100):
+        """A batch from a wallet that is not in the gateway file, with its own sensor (two readings)."""
+        self.kupo.add(4992, "tx", make_obj("ROGUE", 1, t0, [["ZZZ_001", 5, 10, [[0, 999, 1], [5, 998, 2]]]]),
+                      owner=ADDR_X)
+
+    def test_default_shows_everything(self):
+        self.kupo.add(4990, "t1", vineyard_obj())
+        self.add_stranger()
+        state = self.poll()
+        self.assertFalse(state["only_listed"])
+        self.assertEqual(state["counts"]["batches"], 2)
+        self.assertEqual(state["counts"]["readings"], 3)
+        self.assertEqual(sorted(s["sensor"] for s in state["sensors"]), ["VIN_001", "ZZZ_001"])
+        self.assertEqual([g["name"] for g in state["gateways"]], ["AGR-MEN-01", "ENE-LUG-01", None])
+        self.assertEqual(state["gateways"][2]["sensors"], 1)
+        self.assertEqual(state["gateways"][2]["site"], None)
+
+    def test_only_listed_hides_everything_of_a_stranger(self):
+        rd = self.make(only_listed=True)
+        self.kupo.add(4990, "t1", vineyard_obj())
+        self.add_stranger()
+        state = self.poll(rd)
+        self.assertTrue(state["only_listed"])
+        self.assertEqual((state["counts"]["batches"], state["counts"]["readings"], state["counts"]["sensors"]),
+                         (1, 1, 1))
+        self.assertEqual([b["txid"] for b in state["batches"]], ["t1"])
+        self.assertEqual([s["sensor"] for s in state["sensors"]], ["VIN_001"])
+        self.assertEqual([g["name"] for g in state["gateways"]], ["AGR-MEN-01", "ENE-LUG-01"])
+
+    def test_only_listed_history_ignores_strangers(self):
+        t0 = FIRST + 100
+        self.kupo.add(4990, "t1", vineyard_obj(t0=t0))
+        self.add_stranger(t0)
+        rows = self.poll(self.make(only_listed=True))["history"]["rows"]
+        self.assertEqual(sum(r["readings"] for r in rows), 1)
+        self.assertNotIn("Other", rows[0]["by_sector"])
+        rows = self.poll(self.make())["history"]["rows"]                 # without the option the stranger counts
+        self.assertEqual(sum(r["readings"] for r in rows), 3)
+        self.assertEqual(sum(r["by_sector"]["Other"] for r in rows), 2)
+
+    def test_only_listed_with_an_empty_list_shows_nothing(self):
+        rd = self.make(gateways={}, only_listed=True)
+        self.kupo.add(4990, "t1", vineyard_obj())
+        state = self.poll(rd)
+        self.assertEqual((state["counts"]["batches"], state["gateways"], state["sensors"], state["batches"]),
+                         (0, [], [], []))
+
+    # ---------------------------------------------------------- history
+
+    def test_history_shape_and_empty_minutes(self):
+        hist = self.poll()["history"]
+        self.assertEqual(hist["minutes"], 30)
+        self.assertEqual(len(hist["rows"]), 30)
+        self.assertEqual([r["t"] for r in hist["rows"]], [FIRST + 60 * i for i in range(30)])
+        for r in hist["rows"]:
+            self.assertEqual((r["readings"], r["by_sector"]), (0, {"Agriculture": 0, "Energy": 0}))
+
+    def test_history_counts_by_the_timestamp_of_the_reading_and_splits_by_sector(self):
+        t0 = FIRST - 1
+        agri = [[FIRST + 5 - t0, 340, 1], [FIRST + 50 - t0, 341, 2], [FIRST + 5 * 60 + 10 - t0, 342, 3],
+                [FIRST + 29 * 60 + 59 - t0, 343, 4],
+                [FIRST - 1 - t0, 344, 5],                       # one second before the history: not counted
+                [FIRST + 30 * 60 - t0, 345, 6]]                 # the current, not yet whole, minute: not counted
+        self.kupo.add(4990, "t1", vineyard_obj(t0=t0, rows=agri))
+        self.kupo.add(4991, "t2", solar_obj(t0=FIRST + 300, rows=[[0, 1000, 1], [30, 1001, 2]], other_rows=[[59, 1, 1]]),
+                      owner=ADDR_B)
+        rows = self.poll()["history"]["rows"]
+        self.assertEqual(rows[0], {"t": FIRST, "readings": 2, "by_sector": {"Agriculture": 2, "Energy": 0}})
+        self.assertEqual(rows[5], {"t": FIRST + 300, "readings": 4, "by_sector": {"Agriculture": 1, "Energy": 3}})
+        self.assertEqual(rows[29], {"t": FIRST + 29 * 60, "readings": 1, "by_sector": {"Agriculture": 1, "Energy": 0}})
+        self.assertEqual(sum(r["readings"] for r in rows), 7)
+        self.assertEqual([r["readings"] for i, r in enumerate(rows) if i not in (0, 5, 29)], [0] * 27)
+
+    def test_history_moves_with_the_clock(self):
+        self.kupo.add(4990, "t1", vineyard_obj(t0=FIRST + 10))
+        self.assertEqual(self.poll()["history"]["rows"][0]["readings"], 1)
+        self.clock.t += 60
+        rows = self.rd.state()["history"]["rows"]
+        self.assertEqual((rows[0]["t"], rows[0]["readings"]), (FIRST + 60, 0))
+        self.clock.t += 60
+        self.assertEqual(sum(r["readings"] for r in self.rd.state()["history"]["rows"]), 0)    # fell out of the window
+
+    def test_history_skips_rolled_back_batches(self):
+        self.kupo.add(4990, "t1", vineyard_obj(t0=FIRST + 10))
+        self.kupo.add(4991, "t2", vineyard_obj(2, t0=FIRST + 12))
+        self.assertEqual(self.poll()["history"]["rows"][0]["readings"], 2)
+        self.kupo.remove("t2")
+        self.assertEqual(self.poll()["history"]["rows"][0]["readings"], 1)
+
+    def test_history_is_the_same_after_a_restart(self):
+        self.kupo.add(4990, "t1", vineyard_obj(t0=FIRST + 10))
+        self.kupo.add(4991, "t2", solar_obj(t0=FIRST + 700), owner=ADDR_B)
+        first = self.poll()["history"]
+        self.clock.t += 20                  # a new server starts a bit later (same minute); the readings keep their times
+        self.assertEqual(self.poll(self.make())["history"], first)
+
+    def test_history_without_sectors_uses_other(self):
+        rd = self.make(gateways=GATEWAYS)
+        self.kupo.add(4990, "t1", make_obj(t0=FIRST + 10))
+        rows = self.poll(rd)["history"]["rows"]
+        self.assertEqual(rows[0]["by_sector"], {"Other": 2})
+        self.assertEqual(rows[1]["by_sector"], {"Other": 0})
+
+    def test_history_sector_keys_are_the_same_in_every_row(self):
+        self.kupo.add(4990, "t1", vineyard_obj(t0=FIRST + 10))
+        self.add_stranger(FIRST + 20)
+        rows = self.poll()["history"]["rows"]
+        self.assertTrue(all(list(r["by_sector"]) == ["Agriculture", "Energy", "Other"] for r in rows))
+        self.assertEqual(rows[0]["by_sector"], {"Agriculture": 1, "Energy": 0, "Other": 2})
 
 
 if __name__ == "__main__":

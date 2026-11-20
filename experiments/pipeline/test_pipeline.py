@@ -1,4 +1,5 @@
 """Tests for the sensor -> gateway pipeline.  Run:  python3 -m unittest -v test_pipeline  (in this folder)"""
+import argparse
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import calc_size
 import check_batches
 import gateway
 import layout
+import reader
 import sensor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -102,6 +104,61 @@ class TestLayout(unittest.TestCase):
         with self.assertRaises(ValueError):
             layout.parse_reading(reading(sensor_id="0xdead"))
 
+    def test_new_kinds_keep_the_old_codes(self):
+        """Codes 1-3 must never change (old batches on the chain); the five new kinds are 4-8."""
+        self.assertEqual({k: layout.KINDS[k] for k in ("temperature", "humidity", "soil_moisture")},
+                         {"temperature": 1, "humidity": 2, "soil_moisture": 3})
+        self.assertEqual({k: layout.KINDS[k] for k in ("water_use", "power", "voltage", "consumption", "frequency")},
+                         {"water_use": 4, "power": 5, "voltage": 6, "consumption": 7, "frequency": 8})
+        self.assertEqual(sorted(layout.KINDS.values()), list(range(1, 9)))
+
+    def test_old_batch_still_decodes(self):
+        """A batch written before the new kinds (codes 1-3 only) decodes as it did."""
+        old = {"1000": [1, "GW01", 17, 1760000000, [["AGRI_001", 1, 100, [[0, 2450, 5], [30, 2461, 6]]],
+                                                     ["AGRI_002", 2, 10, [[12, 625, 3]]],
+                                                     ["AGRI_003", 3, 10, [[1, 301, 1]]]]]}
+        got = layout.decode_batch(old)
+        self.assertEqual([(g["sensor"], g["kind"], g["ts"], g["value"]) for g in got],
+                         [("AGRI_001", "temperature", 1760000000, 2450), ("AGRI_001", "temperature", 1760000030, 2461),
+                          ("AGRI_002", "humidity", 1760000012, 625), ("AGRI_003", "soil_moisture", 1760000001, 301)])
+
+    def test_every_kind_round_trips_through_a_batch(self):
+        """All 8 kinds: simulator reading -> parse_reading -> batch -> JSON bytes -> reader.parse_our_batch."""
+        rng = random.Random(11)
+        rs = []
+        for i, kind in enumerate(sensor.RANGES):
+            sim = sensor.SimSensor("S_%03d" % i, kind, rng, outlier_pct=0)
+            rs.append(layout.parse_reading(json.loads(json.dumps(sim.reading(1760000000 + i)))))
+        obj = layout.build_batch("GW01", 3, rs)
+        layout.check_metadata(obj["1000"])
+        self.assertTrue(layout.fits(obj))
+        back = reader.parse_our_batch(json.loads(layout.dump(obj)))["readings"]
+        self.assertEqual({b["kind"]: (b["value"], b["scale"]) for b in back},
+                         {r["kind"]: (r["value"], r["scale"]) for r in rs})
+        self.assertEqual({b["kind"] for b in back}, set(layout.KINDS))
+
+    def test_all_tables_know_the_same_kinds(self):
+        kinds = set(layout.KINDS)
+        self.assertEqual(set(sensor.RANGES), kinds)
+        self.assertEqual(set(reader.UNITS), kinds)
+        self.assertEqual(set(reader.DEFAULT_LIMITS), kinds)
+
+    def test_new_kinds_units_scales_and_limits(self):
+        """The table of the plan: unit, scale, out-of-range limits of the five new kinds."""
+        expected = {"water_use": ("L/min", 10, (0, 100)), "power": ("kW", 10, (0, 250)),
+                    "voltage": ("V", 10, (207, 253)), "consumption": ("kW", 10, (0, 3000)),
+                    "frequency": ("Hz", 100, (49.8, 50.2))}
+        for kind, (unit, scale, limits) in expected.items():
+            self.assertEqual(reader.UNITS[kind], unit, kind)
+            self.assertEqual(sensor.RANGES[kind][2], scale, kind)
+            self.assertEqual(reader.DEFAULT_LIMITS[kind], limits, kind)
+
+    def test_normal_ranges_lie_inside_the_limits(self):
+        """No out-of-range value at --outlier-pct 0: the normal range of every kind is inside its limits."""
+        for kind, (lo, hi, _) in sensor.RANGES.items():
+            llo, lhi = reader.DEFAULT_LIMITS[kind]
+            self.assertTrue(llo <= lo < hi <= lhi, kind)
+
     def test_full_sensor_id_in_batch(self):
         obj = layout.build_batch("GW01", 1, [reading("AGRI_001"), reading("ATMO_001")])
         self.assertEqual([g[0] for g in obj["1000"][4]], ["AGRI_001", "ATMO_001"])   # no clash
@@ -167,6 +224,83 @@ class TestSensor(unittest.TestCase):
     def test_readings_pass_the_gateway_check(self):
         s = sensor.SimSensor("AGRI_001", "soil_moisture", random.Random(3), 5)
         layout.parse_reading(json.loads(json.dumps(s.reading(1760000000))))
+
+
+class TestSensorOptions(unittest.TestCase):
+    """--prefix and --kinds (sensor.py); without them the sensors are the ones of the first version."""
+
+    def test_default_sensors_are_unchanged(self):
+        """Golden values made with the sensor.py before --prefix/--kinds existed (same seed, same values)."""
+        rng = random.Random(7)
+        sensors = sensor.make_sensors(4, sensor.DEFAULT_PREFIX, sensor.parse_kinds(sensor.DEFAULT_KINDS), 1, rng, 5.0, 1)
+        got = [(r["sensor_id"], r["kind"], r["value"]) for t in range(3)
+               for r in (s.reading(1760000000 + t) for s in sensors)]
+        self.assertEqual(got, [
+            ("AGRI_001", "temperature", 1939), ("AGRI_002", "humidity", 472), ("AGRI_003", "soil_moisture", 406),
+            ("AGRI_004", "temperature", 1621), ("AGRI_001", "temperature", 1856), ("AGRI_002", "humidity", 482),
+            ("AGRI_003", "soil_moisture", 389), ("AGRI_004", "temperature", 1534), ("AGRI_001", "temperature", 1871),
+            ("AGRI_002", "humidity", 481), ("AGRI_003", "soil_moisture", 392), ("AGRI_004", "temperature", 1554)])
+
+    def test_prefix_and_kinds(self):
+        sensors = sensor.make_sensors(6, "SOL", sensor.parse_kinds("power,power,voltage"), 1, random.Random(1), 0, 1)
+        self.assertEqual([s.sensor_id for s in sensors], ["SOL_001", "SOL_002", "SOL_003", "SOL_004", "SOL_005", "SOL_006"])
+        self.assertEqual([s.kind for s in sensors], ["power", "power", "voltage"] * 2)
+
+    def test_first_id_and_one_kind(self):
+        sensors = sensor.make_sensors(2, "SUB", ["frequency"], 7, random.Random(1), 0, 1)
+        self.assertEqual([(s.sensor_id, s.kind) for s in sensors], [("SUB_007", "frequency"), ("SUB_008", "frequency")])
+
+    def test_values_stay_in_the_normal_range_of_each_kind(self):
+        for kind, (lo, hi, scale) in sensor.RANGES.items():
+            s = sensor.SimSensor("X_001", kind, random.Random(5), outlier_pct=0)
+            for i in range(500):
+                self.assertTrue(lo * scale <= s.reading(i)["value"] <= hi * scale, kind)
+
+    def test_parse_kinds(self):
+        self.assertEqual(sensor.parse_kinds("soil_moisture, temperature"), ["soil_moisture", "temperature"])
+        with self.assertRaises(argparse.ArgumentTypeError):
+            sensor.parse_kinds("temperature,wind")
+        with self.assertRaises(argparse.ArgumentTypeError):
+            sensor.parse_kinds("")
+
+    def test_parse_prefix(self):
+        self.assertEqual(sensor.parse_prefix("VIN"), "VIN")
+        for bad in ("", "0x", "a b", "x" * 40):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=bad):
+                sensor.parse_prefix(bad)
+
+    def run_sensor(self, *args):
+        return subprocess.run([sys.executable, os.path.join(HERE, "sensor.py"), "--stdout", "--interval", "0.1",
+                               "--duration", "0.5", "--seed", "3", *args], capture_output=True, text=True, timeout=30)
+
+    def test_command_line_prefix_and_kinds(self):
+        done = self.run_sensor("--sensors", "6", "--prefix", "SOL", "--kinds", "power,power,voltage")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        lines = [json.loads(x) for x in done.stdout.splitlines()]
+        self.assertTrue(lines)
+        kinds = {r["sensor_id"]: r["kind"] for r in lines}
+        self.assertEqual(kinds, {"SOL_001": "power", "SOL_002": "power", "SOL_003": "voltage", "SOL_004": "power",
+                                 "SOL_005": "power", "SOL_006": "voltage"})
+        for r in lines:
+            layout.parse_reading(r)
+
+    def test_command_line_default_is_agri(self):
+        done = self.run_sensor("--sensors", "3")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        kinds = {json.loads(x)["sensor_id"]: json.loads(x)["kind"] for x in done.stdout.splitlines()}
+        self.assertEqual(kinds, {"AGRI_001": "temperature", "AGRI_002": "humidity", "AGRI_003": "soil_moisture"})
+
+    def test_unknown_kind_is_a_clear_error(self):
+        done = self.run_sensor("--kinds", "temperature,wind")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("unknown kind 'wind'", done.stderr)
+        self.assertIn("known: temperature", done.stderr)
+        self.assertEqual(done.stdout, "")
+
+    def test_bad_prefix_is_a_clear_error(self):
+        done = self.run_sensor("--prefix", "0x")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--prefix", done.stderr)
 
 
 class TestGateway(TmpDirCase):

@@ -6,7 +6,8 @@
   HTTP server     GET /  the page, GET /api/state  the data as JSON, GET /health  a short status,
                   POST /api/demo  the demo script tells the page which step of the live demo is running
 
-Runs on the chain VM (seedvm). Reads: page.html, gateways.json (name -> wallet address), Kupo over HTTP, the node
+Runs on the chain VM (seedvm). Reads: page.html, gateways.json or sites.json (gateway id -> wallet address, and for a
+site its name, region and sector; --gateways-file), Kupo over HTTP, the node
 tip through `docker exec`. Writes nothing. Environment: KUPO_URL = default of --kupo.
 
   python3 server.py                          # on seedvm: Kupo at http://10.150.0.71:1442, page on 127.0.0.1:8080
@@ -163,7 +164,12 @@ def main() -> None:
     ap.add_argument("--kupo", default=os.environ.get("KUPO_URL", DEFAULT_KUPO),
                     help="URL of Kupo (default: $KUPO_URL, else the lab address)")
     ap.add_argument("--gateways-file", default=os.path.join(HERE, "gateways.json"),
-                    help="name -> wallet address (json)")
+                    help="gateway id -> wallet address (json). Either {\"GW01\": \"addr_test1...\"} or, as in "
+                         "sites.json, {\"AGR-MEN-01\": {\"address\": \"addr_test1...\", \"name\": \"Vineyard\", "
+                         "\"region\": \"Mendrisio\", \"sector\": \"Agriculture\"}}")
+    ap.add_argument("--only-listed", action="store_true",
+                    help="show only the gateways of --gateways-file: their batches and sensors, in every count, list "
+                         "and in the history (default: every batch on the chain is shown)")
     ap.add_argument("--final-depth", type=int, default=60, help="blocks after which a batch is final (k)")
     ap.add_argument("--window", type=int, default=300, help="slots read again on every poll (rollback check)")
     ap.add_argument("--poll", type=float, default=2.0, help="seconds between Kupo polls")
@@ -189,8 +195,12 @@ def main() -> None:
     registry = None if a.registry_dir == "none" else reader.Registry(kc, a.registry_dir, a.container)
     rd = reader.Reader(kc, reader.DockerTip(a.container, a.magic), gateways=gateways, registry=registry,
                        final_depth=a.final_depth, window=a.window, silent_after=a.silent_after,
-                       limits=reader.parse_limits(a.limits), receipt_policy=a.receipt_policy, kupo_url=a.kupo)
+                       limits=reader.parse_limits(a.limits), receipt_policy=a.receipt_policy, kupo_url=a.kupo,
+                       only_listed=a.only_listed)
     print("gateways: %s" % (", ".join(sorted(gateways)) or "none (file %s)" % a.gateways_file), flush=True)
+    if a.only_listed:
+        print("only the listed gateways are shown%s" % ("" if gateways else " (the list is empty: nothing will show)"),
+              flush=True)
     stop = threading.Event()
     rd.poll_tip()           # first tip before the first Kupo round, so old batches get a depth estimate at once
 

@@ -3,9 +3,12 @@
 
   python3 sensor.py --sensors 5 --interval 1 --duration 20 --port 9100
   python3 sensor.py --sensors 3 --interval 1 --duration 5 --stdout        (dry run: print, send nothing)
+  python3 sensor.py --sensors 6 --prefix SOL --kinds power,power,voltage --port 9123      (a solar plant)
   python3 sensor.py --help                                                all options with their defaults
 
-Sensors are named AGRI_001, AGRI_002, ... and take the kinds temperature, humidity, soil_moisture in turn.
+Sensors are named AGRI_001, AGRI_002, ... (--prefix VIN gives VIN_001, ...) and take the kinds temperature,
+humidity, soil_moisture in turn (--kinds soil_moisture,power gives sensor i the kind kinds[i % 2]).
+Kinds: temperature, humidity, soil_moisture, water_use, power, voltage, consumption, frequency.
 Each value is a bounded random walk, with a few per cent out-of-range outliers (--outlier-pct).
 
 No reading is given up: the gateway answers every line once the reading is safe on its disk, and a reading stays
@@ -28,12 +31,17 @@ import socket
 import sys
 import threading
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List
 
-KIND_LIST = ["temperature", "humidity", "soil_moisture"]      # sensor i gets kind i % 3
-# kind: (normal low, normal high, scale)
+import layout
+
+DEFAULT_PREFIX = "AGRI"     # sensor ids are <prefix>_001, <prefix>_002, ...
+DEFAULT_KINDS = "temperature,humidity,soil_moisture"      # sensor i gets kind i % (number of kinds)
+# kind: (normal low, normal high, scale). The scale is the one that goes on the chain; the units are in reader.UNITS.
 RANGES = {"temperature": (10.0, 35.0, 100), "humidity": (30.0, 90.0, 10),
-          "soil_moisture": (10.0, 60.0, 10)}
+          "soil_moisture": (10.0, 60.0, 10), "water_use": (5.0, 25.0, 10),
+          "power": (80.0, 120.0, 10), "voltage": (228.0, 232.0, 10),
+          "consumption": (800.0, 1200.0, 10), "frequency": (49.95, 50.05, 100)}
 STEP_FRACTION = 0.02    # standard deviation of one random-walk step, as a fraction of the normal range
 QUEUE_MAX = 100000      # readings kept while the gateway cannot be reached (10 sensors at 1 s: almost 3 hours)
 CONNECT_TIMEOUT = 2     # seconds for one connection attempt
@@ -194,6 +202,31 @@ class Sink:
             return len(self.waiting)
 
 
+def parse_prefix(text: str) -> str:
+    """Argparse type of --prefix: the sensor ids made from it (PREFIX_001 ...) must be valid ids."""
+    if not text or not layout.valid_id("%s_%03d" % (text, 999)):
+        raise argparse.ArgumentTypeError("%r does not make valid sensor ids (A-Z a-z 0-9 _ . -, "
+                                         "at most 32 characters in all, not starting with 0x)" % text)
+    return text
+
+
+def parse_kinds(text: str) -> List[str]:
+    """Argparse type of --kinds: 'soil_moisture,temperature' -> ['soil_moisture', 'temperature'].
+    A kind that is not in RANGES is an error that names the known kinds."""
+    kinds = [k.strip() for k in text.split(",")]
+    for kind in kinds:
+        if kind not in RANGES:
+            raise argparse.ArgumentTypeError("unknown kind %r (known: %s)" % (kind, ", ".join(RANGES)))
+    return kinds
+
+
+def make_sensors(count: int, prefix: str, kinds: List[str], first_id: int, rng: random.Random,
+                 outlier_pct: float, seq_start: int) -> List[SimSensor]:
+    """The simulated sensors <prefix>_<first_id>, ...; sensor i takes the kind kinds[i % len(kinds)]."""
+    return [SimSensor("%s_%03d" % (prefix, first_id + i), kinds[i % len(kinds)], rng, outlier_pct, seq_start)
+            for i in range(count)]
+
+
 def main() -> None:
     """Read the options, then send readings in time order until --duration is over or Ctrl-C."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -206,8 +239,13 @@ def main() -> None:
     ap.add_argument("--silent-after", type=float, default=10.0, help="seconds after start")
     ap.add_argument("--seq-start", type=int, default=1, help="first sequence number of every sensor")
     ap.add_argument("--first-id", type=int, default=1,
-                    help="number of the first sensor id (AGRI_%%03d); gateways at different sites use different "
+                    help="number of the first sensor id (<prefix>_%%03d); gateways at different sites use different "
                          "ranges")
+    ap.add_argument("--prefix", type=parse_prefix, default=DEFAULT_PREFIX,
+                    help="start of the sensor ids: VIN gives VIN_001, VIN_002, ... (default %(default)s)")
+    ap.add_argument("--kinds", type=parse_kinds, default=parse_kinds(DEFAULT_KINDS),
+                    help="comma-separated kinds, sensor i gets kinds[i %% number of kinds]; known: "
+                         + ", ".join(RANGES) + " (default %s)" % DEFAULT_KINDS)
     ap.add_argument("--seed", type=int, default=None, help="random seed (default: different every run)")
     ap.add_argument("--host", default="127.0.0.1", help="gateway address")
     ap.add_argument("--port", type=int, default=9100, help="gateway TCP port")
@@ -215,8 +253,7 @@ def main() -> None:
     a = ap.parse_args()
 
     rng = random.Random(a.seed)
-    sensors = [SimSensor("AGRI_%03d" % (a.first_id + i), KIND_LIST[i % len(KIND_LIST)], rng,
-                         a.outlier_pct, a.seq_start) for i in range(a.sensors)]
+    sensors = make_sensors(a.sensors, a.prefix, a.kinds, a.first_id, rng, a.outlier_pct, a.seq_start)
     sink = Sink(a.host, a.port, a.stdout)
 
     def on_sigterm(*_):                     # SIGTERM ends the run like Ctrl-C (the last readings are delivered)

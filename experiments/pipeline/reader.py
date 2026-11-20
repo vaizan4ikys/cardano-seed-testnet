@@ -14,8 +14,10 @@ What it does
   state()      everything the page shows, as plain data (lists, dicts, numbers, strings).
 
 Identity: the gateway id inside the metadata is only what the sender wrote. The real identity is the address of
-output #0 of the transaction (the change output at the gateway wallet). A table (gateways.json, name -> address) gives
-the name of that address; a batch whose declared id does not match the name of its signer is flagged.
+output #0 of the transaction (the change output at the gateway wallet). A table (gateways.json or sites.json: id ->
+address, plus optional site name, region and sector) gives the id of that address; a batch whose declared id does not
+match the id of its signer is flagged. With only_listed=True, only the gateways of the table (their batches and sensors)
+appear in the state.
 
 Clocks: the sensor timestamps come from the sensor machine. "Silent" is decided only with the server clock: the
 time since this server last saw a NEW reading arrive from the chain. The age by the sensor clock is also given,
@@ -27,6 +29,7 @@ with page.html). Nothing is written to disk.
 """
 from __future__ import annotations
 
+import collections
 import datetime
 import json
 import math
@@ -41,9 +44,16 @@ import kupo_reader
 import layout
 
 RECEIPT_HEX = "52454345495054"          # "RECEIPT" as hex (asset name of the receipt token)
-UNITS = {"temperature": "°C", "humidity": "%", "soil_moisture": "%"}
+UNITS = {"temperature": "°C", "humidity": "%", "soil_moisture": "%", "water_use": "L/min",
+         "power": "kW", "voltage": "V", "consumption": "kW", "frequency": "Hz"}
 # kind -> (lowest, highest) normal value; outside = "out of range" (server.py --limits changes them)
-DEFAULT_LIMITS = {"temperature": (-40.0, 60.0), "humidity": (0.0, 100.0), "soil_moisture": (0.0, 100.0)}
+DEFAULT_LIMITS = {"temperature": (-40.0, 60.0), "humidity": (0.0, 100.0), "soil_moisture": (0.0, 100.0),
+                  "water_use": (0.0, 100.0), "power": (0.0, 250.0), "voltage": (207.0, 253.0),
+                  "consumption": (0.0, 3000.0), "frequency": (49.8, 50.2)}
+SITE_FIELDS = ("name", "region", "sector")   # optional texts of a site in the site file (null in the old format)
+HISTORY_MINUTES = 30         # the state has one row per whole minute for this many minutes
+HISTORY_OTHER = "Other"      # sector name of readings from a gateway that has no sector
+SILENT_BATCH_FACTOR = 2      # a gateway is a problem when it sent no batch for this many times silent_after
 LIVE_LAG_SLOTS = 30          # a batch first seen this close to the tip is "just included"
 TIP_STALE_S = 10             # a tip older than this is not used as the first-seen block
 DOCKER_TIMEOUT_S = 20        # seconds for one docker command (tip query, registry files)
@@ -71,14 +81,44 @@ def parse_limits(text: Optional[str]) -> Dict[str, Tuple[float, float]]:
     return out
 
 
-def load_gateways(path: str) -> Dict[str, str]:
-    """gateways.json: {"GW01": "addr_test1...", ...}. Returns {} if the file is missing."""
+Site = Dict[str, Optional[str]]      # one gateway: address, name, region, sector (the last three may be None)
+
+
+def _site_text(value: Any) -> Optional[str]:
+    """A text of the site file, or None when it is missing or not a text."""
+    return value if isinstance(value, str) and value else None
+
+
+def normalize_gateways(data: Any) -> Dict[str, Site]:
+    """The content of a gateway file -> {gateway id: {"address", "name", "region", "sector"}}.
+
+    Two formats are understood, also mixed:
+      old   {"GW01": "addr_test1..."}                      name, region and sector are None
+      sites {"AGR-MEN-01": {"address": "addr_test1...", "name": "Vineyard", "region": "Mendrisio",
+                            "sector": "Agriculture"}}
+    An entry without an address is left out."""
+    out: Dict[str, Site] = {}
+    if not isinstance(data, dict):
+        return out
+    for gw_id, entry in data.items():
+        if isinstance(entry, dict):
+            address = _site_text(entry.get("address"))
+            fields = {f: _site_text(entry.get(f)) for f in SITE_FIELDS}
+        else:
+            address, fields = _site_text(entry), {f: None for f in SITE_FIELDS}
+        if address:
+            out[str(gw_id)] = dict(address=address, **fields)
+    return out
+
+
+def load_gateways(path: str) -> Dict[str, Site]:
+    """Read gateways.json or sites.json (see normalize_gateways). Returns {} if the file is missing or not JSON."""
     try:
         with open(path) as f:
             data = json.load(f)
     except (OSError, ValueError):
         return {}
-    return {str(k): str(v) for k, v in data.items()}
+    return normalize_gateways(data)
 
 
 # ---------------------------------------------------------------- the layout check
@@ -355,15 +395,16 @@ class Registry:
 class Reader:
     """The state of the page: every batch found on the chain, the node tip, Kupo's health. Thread safe (self.lock)."""
 
-    def __init__(self, kupo: KupoClient, tip_source: DockerTip, gateways: Optional[Dict[str, str]] = None,
+    def __init__(self, kupo: KupoClient, tip_source: DockerTip, gateways: Optional[Dict[str, Any]] = None,
                  final_depth: int = 60, window: int = 300, silent_after: float = 30,
                  limits: Optional[Dict[str, Tuple[float, float]]] = None, receipt_policy: Optional[str] = None,
                  clock: Callable[[], float] = time.time, log: Callable[[str], None] = default_log,
-                 kupo_url: str = "", registry: Optional[Registry] = None):
+                 kupo_url: str = "", registry: Optional[Registry] = None, only_listed: bool = False):
         self.kupo, self.tip_source = kupo, tip_source
         self.registry = registry                                # Registry or None
-        self.gateways = dict(gateways or {})                   # name -> address
-        self.names = {a: n for n, a in self.gateways.items()}  # address -> name
+        self.gateways = normalize_gateways(gateways)           # id -> site (both file formats are accepted)
+        self.names = {g["address"]: n for n, g in self.gateways.items()}  # address -> id
+        self.only_listed = only_listed          # True: only the gateways of the table appear in the state
         self.final_depth, self.window, self.silent_after = final_depth, window, silent_after
         self.limits = limits or dict(DEFAULT_LIMITS)
         self.receipt_policy, self.clock, self.log, self.kupo_url = receipt_policy, clock, log, kupo_url
@@ -513,7 +554,8 @@ class Reader:
                    "declared": parsed["gateway"], "batch_no": parsed["batch_no"], "t0": parsed["t0"],
                    "readings": parsed["readings"], "signer": out0["address"] if out0 else None,
                    "receipts": self._receipts(out0), "block": block, "estimate": estimate,
-                   "seen_at": now, "rolled_back": False, "final": False, "reorgs": 0}
+                   "seen_at": now, "rolled_back": False, "final": False, "reorgs": 0,
+                   "t_last": max((r["ts"] for r in parsed["readings"]), default=parsed["t0"])}
             self.batches[txid] = rec
             for key in {(r["sensor"], r["kind"]) for r in rec["readings"]}:
                 self.arrival[key] = now
@@ -566,18 +608,24 @@ class Reader:
             w.append("identity mismatch: metadata says %s, signer is %s" % (rec["declared"], name))
         return w
 
+    def _listed(self, rec: Dict[str, Any]) -> bool:
+        """False for a batch that must not appear anywhere: only_listed is on and its signer is not in the table."""
+        return not self.only_listed or self._signer_name(rec["signer"]) is not None
+
     def _sensor_table(self):
-        """Per (sensor, kind): all points of the live batches, oldest first. Rebuilt only when the batches change."""
+        """Per (sensor, kind): all points of the live batches, oldest first. Rebuilt only when the batches change.
+        Also the gateway and the signer address of the newest batch that carries the sensor."""
         if self._cache[0] == self.rev:
             return self._cache[1]
         table = {}
         for rec in self.batches.values():
-            if rec["rolled_back"]:
+            if rec["rolled_back"] or not self._listed(rec):
                 continue
             for r in rec["readings"]:
                 s = table.setdefault((r["sensor"], r["kind"]), {"scale": r["scale"], "points": {}})
                 s["scale"] = r["scale"]
                 s["gateway"] = self._signer_name(rec["signer"]) or rec["declared"]   # the newest batch wins
+                s["signer"] = rec["signer"]
                 s["points"][(r["ts"], r["seq"], r["value"])] = 1
         for s in table.values():
             s["points"] = sorted(s["points"])
@@ -620,6 +668,8 @@ class Reader:
                       "final_readings": 0}
             per_gw = {}                 # signer address -> totals over its batches
             for rec in reversed(list(self.batches.values())):          # newest first
+                if not self._listed(rec):
+                    continue
                 counts["batches"] += 1
                 if rec["rolled_back"]:
                     counts["rolled_back"] += 1
@@ -639,14 +689,17 @@ class Reader:
                         g["receipts"] = rec["receipts"]
                 if len(batches) < max_batches:
                     batches.append(self._batch_row(rec, self._depth(rec), now))
-            gws = []
-            for name, addr in self.gateways.items():             # known gateways first, in file order
-                gws.append(self._gateway_row(name, addr, per_gw.pop(addr, None), now))
-            for addr, g in per_gw.items():                       # then signers that are not in gateways.json
-                gws.append(self._gateway_row(None, addr, g, now))
-            sensors = []
+            sensors, sensors_of = [], {}           # all sensor rows; signer address -> its sensor rows
             for (sensor, kind), s in sorted(self._sensor_table().items()):
-                sensors.append(self._sensor_row(sensor, kind, s, now, max_points))
+                row = self._sensor_row(sensor, kind, s, now, max_points)
+                sensors.append(row)
+                sensors_of.setdefault(s["signer"], []).append(row)
+            gws = []
+            for name, site in self.gateways.items():             # known gateways first, in file order
+                addr = site["address"]
+                gws.append(self._gateway_row(name, addr, per_gw.pop(addr, None), now, sensors_of.get(addr, [])))
+            for addr, g in per_gw.items():                       # then signers that are not in the gateway file
+                gws.append(self._gateway_row(None, addr, g, now, sensors_of.get(addr, [])))
             ks = dict(self.kupo_state)
             ks["url"] = self.kupo_url
             ks["last_ok_age"] = None if ks["last_ok"] is None else round(now - ks["last_ok"], 1)
@@ -659,16 +712,79 @@ class Reader:
                     "kupo": ks, "final_depth": self.final_depth, "silent_after": self.silent_after,
                     "limits": {k: list(v) for k, v in self.limits.items()},
                     "counts": counts, "registry": registry,
-                    "gateways": gws, "batches": batches, "sensors": sensors}
+                    "gateways": gws, "batches": batches, "sensors": sensors,
+                    "only_listed": self.only_listed, "history": self._history(now)}
 
-    def _gateway_row(self, name: Optional[str], addr: str, g: Optional[Dict[str, Any]],
-                     now: float) -> Dict[str, Any]:
-        """One gateway as the page shows it; g = its totals (None if it has sent no batch)."""
-        return {"name": name, "address": addr, "batches": g["batches"] if g else 0,
-                "readings": g["readings"] if g else 0,
-                "last_batch_age": round(now - g["last_seen"], 1) if g else None,
-                "last_slot": g["last_slot"] if g else None, "receipts": g["receipts"] if g else None,
-                "approved": self.registry.approved(addr) if self.registry else None}
+    def _gateway_row(self, name: Optional[str], addr: str, g: Optional[Dict[str, Any]], now: float,
+                     sensors: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """One gateway as the page shows it; g = its totals (None if it has sent no batch), sensors = the sensor
+        rows of this gateway. "name" is the gateway id; "site", "region" and "sector" come from the site file."""
+        site = self.gateways.get(name) or {}
+        row = {"name": name, "address": addr, "batches": g["batches"] if g else 0,
+               "readings": g["readings"] if g else 0,
+               "last_batch_age": round(now - g["last_seen"], 1) if g else None,
+               "last_slot": g["last_slot"] if g else None, "receipts": g["receipts"] if g else None,
+               "approved": self.registry.approved(addr) if self.registry else None,
+               "site": site.get("name"), "region": site.get("region"), "sector": site.get("sector"),
+               "sensors": len(sensors), "sensors_live": sum(1 for s in sensors if not s["silent"])}
+        row["issues"] = self._gateway_issues(row, sensors)
+        row["status"] = self._gateway_status(row)
+        return row
+
+    def _gateway_issues(self, row: Dict[str, Any], sensors: List[Dict[str, Any]]) -> List[str]:
+        """Short plain-English texts, one per problem of a gateway, most important first: not on the approved list,
+        no new batch for a long time, a silent sensor, a latest value out of range."""
+        issues = []
+        if row["approved"] is False:
+            issues.append("not on the approved list")
+        age = row["last_batch_age"]
+        if age is not None and age > SILENT_BATCH_FACTOR * self.silent_after:
+            issues.append("no new batch for %d s" % age)
+        for s in sensors:
+            if s["silent"]:
+                issues.append("%s (%s) sends no data for %d s" % (s["sensor"], s["kind"], s["seen_age"]))
+        for s in sensors:
+            if s["out_of_range"]:
+                issues.append("%s (%s) out of range: %s %s" % (s["sensor"], s["kind"], s["text"], s["unit"]))
+        return issues
+
+    @staticmethod
+    def _gateway_status(row: Dict[str, Any]) -> str:
+        """"issue" when there is any issue, else "waiting" while it has sent no batch, else "active"."""
+        if row["issues"]:
+            return "issue"
+        return "waiting" if row["batches"] == 0 else "active"
+
+    # ----------------------------------------------------------- readings per minute
+
+    def _sector_of(self, signer: Optional[str]) -> str:
+        """Sector of the gateway that owns this wallet address; HISTORY_OTHER when there is none."""
+        site = self.gateways.get(self._signer_name(signer)) or {}
+        return site.get("sector") or HISTORY_OTHER
+
+    def _history(self, now: float) -> Dict[str, Any]:
+        """The readings on the chain per whole minute, for the last HISTORY_MINUTES minutes before the current one,
+        oldest first, minutes without readings included. A reading counts in the minute of its own timestamp (not
+        of the time it was seen), so a restart of the server gives the same picture. Batches that were rolled back
+        (and, with only_listed, batches of unknown gateways) do not count. Every row has the same sector keys:
+        the sectors of the gateway file in file order, plus "Other" when needed."""
+        first = int(now // 60) * 60 - HISTORY_MINUTES * 60      # start of the oldest minute
+        last = first + HISTORY_MINUTES * 60                     # end of the newest minute
+        tally = [collections.Counter() for _ in range(HISTORY_MINUTES)]
+        for rec in self.batches.values():
+            if rec["rolled_back"] or not self._listed(rec) or rec["t_last"] < first:
+                continue
+            sector = self._sector_of(rec["signer"])
+            for r in rec["readings"]:
+                if first <= r["ts"] < last:
+                    tally[(r["ts"] - first) // 60][sector] += 1
+        sectors = list(dict.fromkeys(s["sector"] for s in self.gateways.values() if s["sector"]))
+        needs_other = not sectors or any(t[HISTORY_OTHER] for t in tally)
+        if needs_other and HISTORY_OTHER not in sectors:
+            sectors.append(HISTORY_OTHER)
+        rows = [{"t": first + 60 * i, "readings": sum(t.values()), "by_sector": {k: t[k] for k in sectors}}
+                for i, t in enumerate(tally)]
+        return {"minutes": HISTORY_MINUTES, "rows": rows}
 
     def _sensor_row(self, sensor: str, kind: str, s: Dict[str, Any], now: float,
                     max_points: int) -> Dict[str, Any]:
