@@ -25,8 +25,10 @@ RHEX=$(printf 'RECEIPT' | od -An -tx1 | tr -d ' \n')
 # gateway_write.plutus does not exist yet while p0-admin.sh runs (it only uses the waiting helpers), so PW may be empty
 if [ -f gateway_write.plutus ]; then PW=$(cli transaction policyid --script-file gateway_write.plutus); else PW=""; fi
 # Execution units we declare for the policy. NOTE the order of cardano-cli 11.2.3: (STEPS,MEMORY), i.e. (cpu,mem).
-# Measured for a real tx: 23653611 steps / 74016 memory; here with ~10 % margin.
-EXU=${EXU:-"(26100000,81000)"}
+# The policy walks through the registry list, so it needs more units for a longer list. Measured: a real tx with a short
+# list 23653611 steps / 74016 memory; with 5 gateways on the list more than 30000000 steps / 85000 memory (35000000 /
+# 100000 worked). The default below leaves room for a list of about 10 gateways. A too small budget makes the script fail.
+EXU=${EXU:-"(45000000,130000)"}
 EXU_STEPS=$(echo "$EXU" | tr -d '() ' | cut -d, -f1); EXU_MEM=$(echo "$EXU" | tr -d '() ' | cut -d, -f2)
 [ -f pp.json ] || cli query protocol-parameters --testnet-magic "$MAGIC" --out-file pp.json
 

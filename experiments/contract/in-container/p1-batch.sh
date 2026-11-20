@@ -57,7 +57,9 @@ for attempt in 1 2 3; do
     || { echo "could not build the transaction"; exit 1; }
   echo "$TXID" >> sent/$BATCH_HASH.txids        # before the submit, so that a second run sees it at once
   OUT=$(submit_tx "b$BATCH_HASH") && break
-  if echo "$OUT" | grep -q 'PlutusFailure'; then
+  if echo "$OUT" | grep -q 'overspending the budget'; then
+    echo "the declared execution units (EXU in p0-lib.sh) are too small for this registry list"; exit 1
+  elif echo "$OUT" | grep -q 'PlutusFailure'; then
     echo "REFUSED by the contract: gateway $GW is not on the registry list (batch $BATCH_HASH)"; exit 2
   elif echo "$OUT" | grep -q -E 'BadInputsUTxO|All inputs are spent' && [ "$attempt" -lt 3 ]; then
     sleep 1
