@@ -39,8 +39,8 @@ back through Kupo, and `page.html` shows it. The whole thing is started and show
 * `t0` = smallest unix timestamp (seconds) in the batch; the time of a reading is `t0 + dt` (integer seconds).
 * `sensor_id`: the full id, e.g. `AGRI_001` (an earlier 4-character short code made `AGRI_001` and `ATMO_001`
   the same, so it was dropped).
-* `kind_code`: 1 temperature (C, scale 100), 2 humidity (%, scale 10), 3 soil_moisture (%, scale 10).
-  The unit is implied by the kind, so it is not stored.
+* `kind_code`: one of the 8 kinds in the table below. The unit is implied by the kind, so it is not stored.
+  Codes 1-3 never change, so old batches on the chain decode as before; new kinds only get new numbers.
 * `value`: integer, may be negative. `scale`: the real value is `value / scale`.
 * `seq`: sequence number of the sensor (lets the web page see gaps and duplicates).
 * A sensor that reports two kinds gives two groups.
@@ -49,13 +49,41 @@ back through Kupo, and `page.html` shows it. The whole thing is started and show
 
 The file is written compact (`separators=(",",":")`), ASCII, no newline at the end.
 
+### The measurement kinds
+
+| kind | code | unit | scale | normal range (`sensor.py`) | out of range (page) |
+|---|---|---|---|---|---|
+| temperature | 1 | °C | 100 | 10 - 35 | below -40 or above 60 |
+| humidity | 2 | % | 10 | 30 - 90 | below 0 or above 100 |
+| soil_moisture | 3 | % | 10 | 10 - 60 | below 0 or above 100 |
+| water_use | 4 | L/min | 10 | 5 - 25 | below 0 or above 100 |
+| power | 5 | kW | 10 | 80 - 120 | below 0 or above 250 |
+| voltage | 6 | V | 10 | 228 - 232 | below 207 or above 253 |
+| consumption | 7 | kW | 10 | 800 - 1200 | below 0 or above 3000 |
+| frequency | 8 | Hz | 100 | 49.95 - 50.05 | below 49.8 or above 50.2 |
+
+The codes are in `layout.KINDS`, the units and limits in `reader.UNITS` and `reader.DEFAULT_LIMITS`, the normal
+ranges and scales in `sensor.RANGES`. The page limits can be changed with `server.py --limits`.
+
+### Simulated sensors: `--prefix` and `--kinds`
+
+```
+python3 sensor.py --sensors 6 --prefix SOL --kinds power,power,voltage --port 9123
+```
+
+* `--prefix` (default `AGRI`) is the start of the sensor ids: `SOL` gives `SOL_001`, `SOL_002`, ...
+  `--first-id` sets the number of the first one.
+* `--kinds` (default `temperature,humidity,soil_moisture`) is a comma-separated list; sensor number i takes the kind
+  `kinds[i % number of kinds]`. An unknown kind is an error that lists the known ones.
+* Without both options the sensors are the same as before (same ids, same kinds, same values for the same `--seed`).
+
 ### What the gateway accepts (anything else is dropped, counted, and logged once per sensor)
 
 * Sensor id and gateway id: `^[A-Za-z0-9_.-]{1,32}$`, and not starting with `0x`/`0X` (cardano-cli would turn
   such a string into a byte string).
 * Integers only (JSON true/false and decimals are refused). Cardano allows -2^64 .. 2^64-1; the gateway is
   tighter: `seq` 0 .. 2^32-1, `ts` 0 .. 2^40-1, `value` -2^53 .. 2^53 (exact in JavaScript, for the web page),
-  `scale` 1 .. 10^6; `dt` is `ts - t0`, so never negative. The kind must be one of the three names.
+  `scale` 1 .. 10^6; `dt` is `ts - t0`, so never negative. The kind must be one of the 8 names below.
 * A rejected reading never gets into a batch; the batch is checked only through this gate.
 
 ## Batch hash rule
@@ -254,4 +282,40 @@ gateway's wallet address (`reader.Registry`). So the page shows a revoke or an e
 The server option `--registry-dir DIR` (default `/tmp/p0n`) is the directory **inside pool 1's container** with `admin.addr`, `policy.id` and `token.hex`
 (they are written by `../contract/in-container/p0-admin.sh` and `p0-registry.sh`; the server reads them with `docker exec`). `--registry-dir none` switches the registry reading off:
 all badges then say "list unknown". Other options that matter: `--final-depth` (blocks until final, default 60), `--silent-after` (seconds until a sensor is silent, default 90; the demo uses 40),
-`--limits` (out-of-range limits), `--gateways-file` (name to wallet address, default `gateways.json`), `--container`, `--magic`, `--receipt-policy`.
+`--limits` (out-of-range limits), `--gateways-file` (see below, default `gateways.json`), `--only-listed`, `--container`, `--magic`, `--receipt-policy`.
+
+### Gateway file, sites and `--only-listed`
+
+`--gateways-file` tells the server which wallet address belongs to which gateway id. Two formats work:
+
+```
+{"GW01": "addr_test1..."}                                   old: only id -> address
+
+{"AGR-MEN-01": {"address": "addr_test1...", "name": "Vineyard",
+                "region": "Mendrisio", "sector": "Agriculture"}}   site format (sites.json)
+```
+
+In the site format `name`, `region` and `sector` are optional. They are only known to the server (the chain has only the
+id). In the old format they are `null`. The id has to be the one the gateway writes into its batches.
+
+`--only-listed`: only the gateways of the file appear in `/api/state`. Batches of other wallets, and their sensors, are left
+out of the counts, the lists, the sensors and the history. Without the option everything on the chain is shown, as before.
+
+### New fields of `/api/state`
+
+All older fields are unchanged. New:
+
+* `only_listed`: true or false (the option above).
+* Every row of `gateways` also has `site` (display name or null), `region`, `sector`, `sensors` (sensors whose newest
+  batch was signed by this gateway), `sensors_live` (of them, those that are not silent), `issues` (list of short
+  texts) and `status`.
+* `status` is `issue` when `issues` is not empty, else `waiting` when the gateway has sent no batch yet, else `active`.
+  A problem is one of these (in this order): `not on the approved list` (the registry says no; not shown while the list is
+  unknown); `no new batch for N s` (more than 2 x `--silent-after`); `VIN_003 (humidity) sends no data for N s`
+  (a silent sensor, one text each); `SOL_002 (power) out of range: 260.0 kW` (the newest value of a sensor).
+* `history`: `{"minutes": 30, "rows": [{"t": ..., "readings": n, "by_sector": {...}}, ...]}`. One row for each of the last
+  30 whole minutes before the current one, oldest first; `t` is the unix time at the start of the minute; a minute
+  without readings is a row with 0. It counts the readings of batches that are on the chain (not rolled back) by the
+  time stamp of the reading, so a restart of the server gives the same picture. The sector is the sector of the
+  batch's signer in the gateway file; a gateway without a sector counts as `Other`. All rows have the same sector keys
+  (file order, `Other` last and only when it is needed).
