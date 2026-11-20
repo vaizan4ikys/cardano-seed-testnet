@@ -119,7 +119,7 @@ Where a reading could get lost between the sensor and the chain, and what preven
 
 | where | before | now |
 |---|---|---|
-| sensor -> gateway (gateway stopped, restarting, network cut) | `sensor.py` tried 5 times, then dropped the reading | the sensor keeps every reading until the gateway confirms it; while the gateway is away the readings wait (up to 100,000) and go out when it is back |
+| sensor -> gateway (gateway stopped, restarting, network cut) | `sensor.py` tried 5 times, then dropped the reading | the sensor keeps every reading until the gateway confirms it; while the gateway is away the readings wait (up to 100,000, `--queue-max`) and go out when it is back |
 | in the gateway, waiting for its batch (up to T seconds) | lost on a crash or `kill -9` | written to `buffer.jsonl` in the outbox (on disk) before the gateway confirms it; the next start puts it back into the buffer |
 | a batch whose submit fails (node down, network cut) | moved to `dead/` after 5 tries (`--max-tries 5`): lost | tried again every `--retry` seconds until it works (`--max-tries 0`, the new default; the log shows the first 5 tries, then every 12th) |
 | a batch in a replaced block | kept until final, sent again ([below](#the-gateway-from-sent-to-final)) | the same |
@@ -128,9 +128,11 @@ Where a reading could get lost between the sensor and the chain, and what preven
 * **The confirmation.** The gateway answers every reading line with one line, in order, once the reading is on disk:
   `ok` (stored), `dup` (stored before) or `bad` (not a valid reading, never stored). A reading without an answer is sent again
   after a reconnect; the gateway knows it by sensor and sequence number, answers `dup`, and stores it once.
-* **What is still not covered:** a sensor that is stopped while its gateway is away (its waiting readings are in memory;
-  at the end it prints `N not confirmed`), and the disk of the gateway machine (until a batch is on the chain, the
-  outbox is its only copy).
+* **What is still not covered:** a sensor that dies while its gateway is away keeps its waiting readings when it runs
+  with `--queue-file PATH` and sends them after its restart (without that option they are in memory only; at the end
+  it prints `N not confirmed`); a destroyed sensor machine loses them. When the store is full (`--queue-max`, default
+  100,000) the oldest normal readings go first and alarm readings are kept; the gap shows in the sequence numbers.
+  Also not covered: the disk of the gateway machine (until a batch is on the chain, the outbox is its only copy).
 * **The check.** `check_batches.py` also checks every sensor's sequence numbers: a number missing between two numbers
   of the same sensor run is a reading that never got into a batch (`MISSING: ...`, exit code 1).
 * **Tested.** Unit tests: a crash and a `kill -9` of the gateway (every sequence number of every sensor ends up in a batch,
