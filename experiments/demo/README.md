@@ -97,9 +97,11 @@ The id is what goes on the chain. The name, region and sector are only in the si
 
 All commands are typed in `~/cardano-seed-testnet` on the VM (local mode). From the Mac, `./experiments/demo/sites.sh` drives `seedvm` over ssh like `demo.sh` does.
 `--dry-run` after any command prints the commands that would run and changes nothing.
+Tested on 20 November 2026 on the VM in local mode (setup, start, status, stop, and the leader demo next to it). The Mac mode is not tested yet.
 
 1. **Set up, once per chain** (safe to repeat): `./experiments/demo/sites.sh setup`.
-   It makes and funds the wallets C to F (one transaction, 20 ADA + 5 ADA collateral each), puts them on the registry list and writes `sites.json`.
+   It makes and funds the wallets C to F (one transaction: 20 ADA to pay with and 5 ADA of collateral each; collateral is a deposit that the chain
+   asks for in transactions that run a contract), puts them on the registry list (the list of approved gateways, kept on the chain) and writes `sites.json`.
    It waits for blocks (one funding and four registry changes): expect a few minutes. Not measured yet.
    After `fresh.sh` (a new chain) run it again: the old wallets and `sites.json` belong to the old chain.
 2. **Start**: `./experiments/demo/sites.sh start`.
