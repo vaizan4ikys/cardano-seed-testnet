@@ -52,6 +52,7 @@ DEFAULT_LIMITS = {"temperature": (-40.0, 60.0), "humidity": (0.0, 100.0), "soil_
                   "consumption": (0.0, 3000.0), "frequency": (49.8, 50.2)}
 SITE_FIELDS = ("name", "region", "sector")   # optional texts of a site in the site file (null in the old format)
 HISTORY_MINUTES = 30         # the state has one row per whole minute for this many minutes
+SECONDS_PER_MINUTE = 60      # the history is counted in whole minutes
 HISTORY_OTHER = "Other"      # sector name of readings from a gateway that has no sector
 SILENT_BATCH_FACTOR = 2      # a gateway is a problem when it sent no batch for this many times silent_after
 LIVE_LAG_SLOTS = 30          # a batch first seen this close to the tip is "just included"
@@ -689,17 +690,8 @@ class Reader:
                         g["receipts"] = rec["receipts"]
                 if len(batches) < max_batches:
                     batches.append(self._batch_row(rec, self._depth(rec), now))
-            sensors, sensors_of = [], {}           # all sensor rows; signer address -> its sensor rows
-            for (sensor, kind), s in sorted(self._sensor_table().items()):
-                row = self._sensor_row(sensor, kind, s, now, max_points)
-                sensors.append(row)
-                sensors_of.setdefault(s["signer"], []).append(row)
-            gws = []
-            for name, site in self.gateways.items():             # known gateways first, in file order
-                addr = site["address"]
-                gws.append(self._gateway_row(name, addr, per_gw.pop(addr, None), now, sensors_of.get(addr, [])))
-            for addr, g in per_gw.items():                       # then signers that are not in the gateway file
-                gws.append(self._gateway_row(None, addr, g, now, sensors_of.get(addr, [])))
+            sensors, sensors_of = self._sensor_rows(now, max_points)
+            gws = self._gateway_rows(per_gw, sensors_of, now)
             ks = dict(self.kupo_state)
             ks["url"] = self.kupo_url
             ks["last_ok_age"] = None if ks["last_ok"] is None else round(now - ks["last_ok"], 1)
@@ -714,6 +706,28 @@ class Reader:
                     "counts": counts, "registry": registry,
                     "gateways": gws, "batches": batches, "sensors": sensors,
                     "only_listed": self.only_listed, "history": self._history(now)}
+
+    def _sensor_rows(self, now: float, max_points: int) -> Tuple[List[Dict[str, Any]], Dict[str, List[Dict[str, Any]]]]:
+        """All sensor rows, and the same rows grouped by the wallet address of their gateway: (rows, {address: rows})."""
+        rows: List[Dict[str, Any]] = []
+        rows_of: Dict[str, List[Dict[str, Any]]] = {}
+        for (sensor, kind), s in sorted(self._sensor_table().items()):
+            row = self._sensor_row(sensor, kind, s, now, max_points)
+            rows.append(row)
+            rows_of.setdefault(s["signer"], []).append(row)
+        return rows, rows_of
+
+    def _gateway_rows(self, per_gw: Dict[str, Dict[str, Any]], sensors_of: Dict[str, List[Dict[str, Any]]],
+                      now: float) -> List[Dict[str, Any]]:
+        """One row per gateway: the gateways of the file first (file order), then signers that are not in the file.
+        per_gw = totals per signer address (entries are taken out of it as they are used)."""
+        rows = []
+        for name, site in self.gateways.items():
+            addr = site["address"]
+            rows.append(self._gateway_row(name, addr, per_gw.pop(addr, None), now, sensors_of.get(addr, [])))
+        for addr, totals in per_gw.items():
+            rows.append(self._gateway_row(None, addr, totals, now, sensors_of.get(addr, [])))
+        return rows
 
     def _gateway_row(self, name: Optional[str], addr: str, g: Optional[Dict[str, Any]], now: float,
                      sensors: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -768,22 +782,24 @@ class Reader:
         of the time it was seen), so a restart of the server gives the same picture. Batches that were rolled back
         (and, with only_listed, batches of unknown gateways) do not count. Every row has the same sector keys:
         the sectors of the gateway file in file order, plus "Other" when needed."""
-        first = int(now // 60) * 60 - HISTORY_MINUTES * 60      # start of the oldest minute
-        last = first + HISTORY_MINUTES * 60                     # end of the newest minute
-        tally = [collections.Counter() for _ in range(HISTORY_MINUTES)]
+        span = HISTORY_MINUTES * SECONDS_PER_MINUTE
+        first = int(now // SECONDS_PER_MINUTE) * SECONDS_PER_MINUTE - span      # start of the oldest minute
+        last = first + span                                                     # end of the newest minute
+        tally = [collections.Counter() for _ in range(HISTORY_MINUTES)]         # per minute: sector -> readings
         for rec in self.batches.values():
             if rec["rolled_back"] or not self._listed(rec) or rec["t_last"] < first:
                 continue
             sector = self._sector_of(rec["signer"])
             for r in rec["readings"]:
                 if first <= r["ts"] < last:
-                    tally[(r["ts"] - first) // 60][sector] += 1
+                    tally[(r["ts"] - first) // SECONDS_PER_MINUTE][sector] += 1
         sectors = list(dict.fromkeys(s["sector"] for s in self.gateways.values() if s["sector"]))
-        needs_other = not sectors or any(t[HISTORY_OTHER] for t in tally)
+        needs_other = not sectors or any(minute[HISTORY_OTHER] for minute in tally)
         if needs_other and HISTORY_OTHER not in sectors:
             sectors.append(HISTORY_OTHER)
-        rows = [{"t": first + 60 * i, "readings": sum(t.values()), "by_sector": {k: t[k] for k in sectors}}
-                for i, t in enumerate(tally)]
+        rows = [{"t": first + SECONDS_PER_MINUTE * i, "readings": sum(minute.values()),
+                 "by_sector": {name: minute[name] for name in sectors}}
+                for i, minute in enumerate(tally)]
         return {"minutes": HISTORY_MINUTES, "rows": rows}
 
     def _sensor_row(self, sensor: str, kind: str, s: Dict[str, Any], now: float,

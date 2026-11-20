@@ -105,6 +105,14 @@ def is_alarm(line: str) -> bool:
         return False
 
 
+def first_normal_index(lines: List[str]) -> int:
+    """Index of the first line that is not an alarm; 0 (the oldest alarm) when every line is an alarm."""
+    for i, line in enumerate(lines):
+        if not is_alarm(line):
+            return i
+    return 0
+
+
 class Sink:
     """Sends lines to the gateway over TCP, or prints them (--stdout).
 
@@ -133,7 +141,7 @@ class Sink:
         self.drop_logged = set()            # kinds of drop ("normal", "alarm") already logged on stderr
         self.file_dirty = False             # the queue file still holds readings that were answered or dropped
         self.next_save = 0.0                # time.monotonic() before which the queue file is not written again
-        self.file_error_logged = False
+        self.file_error_logged = False      # the queue file error was already printed on stderr
         if self.queue_file:
             self._load_queue_file()
 
@@ -160,11 +168,7 @@ class Sink:
         If all of those are alarms, drop the oldest of them. (Lines already sent must stay: their answers are
         still to come, and each answer removes the line at the front.)"""
         unsent = list(itertools.islice(self.waiting, self.written, None))
-        victim = 0                          # the oldest alarm, unless a normal reading is found
-        for i, line in enumerate(unsent):
-            if not is_alarm(line):
-                victim = i
-                break
+        victim = first_normal_index(unsent)
         alarm = is_alarm(unsent[victim])
         del self.waiting[self.written + victim]
         self.file_dirty = True
@@ -425,7 +429,9 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     unconfirmed = sink.finish()
-    alarms = ", %d alarm readings dropped (queue full)" % sink.dropped_alarms if sink.dropped_alarms else ""
+    alarms = ""                             # the alarm part of the line only appears when alarm readings were dropped
+    if sink.dropped_alarms:
+        alarms = ", %d alarm readings dropped (queue full)" % sink.dropped_alarms
     print("sensor: sent %d readings (confirmed by the gateway), %d not confirmed, %d dropped (queue full)%s, "
           "%d refused as bad" % (sink.sent, unconfirmed, sink.dropped, alarms, sink.bad), file=sys.stderr)
 
