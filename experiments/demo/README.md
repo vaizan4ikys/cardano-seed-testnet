@@ -82,7 +82,7 @@ Everything in the guide below is the same in both modes; only where the logs and
 
 ## Presentation dashboard
 
-This is a second way to show the system: a dashboard with four named sites (two in Agriculture, two in Energy), 24 live sensors,
+This is a second way to show the system: a dashboard with four named sites (two in Agriculture, two in Energy), 26 live sensors (the solar plant has 8, with two batteries),
 all running until somebody stops them. It uses the same chain, contract and Kupo as the leader demo, but its own wallets (C, D, E, F)
 and its own folder for logs (`/tmp/sites-logs`). **It does not run at the same time as `demo.sh`**: each of them refuses to start while the other one runs.
 
@@ -90,7 +90,7 @@ and its own folder for logs (`/tmp/sites-logs`). **It does not run at the same t
 |---|---|---|---|---|
 | C | `AGR-MEN-01` Vineyard | Mendrisio | Agriculture | `VIN_001` to `VIN_006` |
 | D | `AGR-MAG-01` Orchard | Magadino plain | Agriculture | `ORC_001` to `ORC_006` |
-| E | `ENE-LUG-01` Solar plant | Lugano | Energy | `SOL_001` to `SOL_006` |
+| E | `ENE-LUG-01` Solar plant | Lugano | Energy | `SOL_001` to `SOL_008` (3 power, 1 voltage, battery 1 = `SOL_005` charge + `SOL_006` temperature, battery 2 = `SOL_007` + `SOL_008`) |
 | F | `ENE-BEL-01` Substation | Bellinzona | Energy | `SUB_001` to `SUB_006` |
 
 The id is what goes on the chain. The name, region and sector are only in the site file `experiments/pipeline/sites.json` (the page reads it; git does not track it).
@@ -105,7 +105,7 @@ Tested on 20 November 2026 on the VM in local mode (setup, start, status, stop, 
    It waits for blocks (one funding and four registry changes): expect a few minutes. Not measured yet.
    After `fresh.sh` (a new chain) run it again: the old wallets and `sites.json` belong to the old chain.
 2. **Start**: `./experiments/demo/sites.sh start`.
-   It checks the chain, Kupo, the registry list, the ports and that no leader demo runs; then it starts the page server, 4 gateways and 4 groups of 6 sensors.
+   It checks the chain, Kupo, the registry list, the ports and that no leader demo runs; then it starts the page server, 4 gateways and 4 groups of sensors (6, 6, 8 and 6 = 26 sensors). The number of sensors of each site is in `SITE_TABLE` at the top of `sites.sh`.
    It ends with `READY` and the address of the page. Everything keeps running. Start it 5+ minutes before the talk: batches become "final" about 5 minutes after they were written.
 3. **Open the page**: <http://127.0.0.1:8088> inside the VM. From your PC or Mac open an ssh tunnel in a second terminal window (the same as for the leader demo):
    `ssh -L 8088:127.0.0.1:8088 <user>@<vm-address>` (VirtualBox: `ssh -p 2222 -L 8088:127.0.0.1:8088 <user>@127.0.0.1`).

@@ -1,12 +1,13 @@
 #!/bin/bash
-# Presentation dashboard: four named sites (gateways C to F), each with 6 live sensors, and the page server in front.
+# Presentation dashboard: four named sites (gateways C to F) with 26 live sensors in all (the solar plant has 8, the
+# others 6), and the page server in front.
 # It keeps running until you stop it. The leader demo (demo.sh, gateways GW01 / GW02) is separate: the two never run at
 # the same time (each one refuses to start while the other one runs).
 #
 #   ./sites.sh setup     ONCE per chain (safe to repeat): copies the in-container scripts into pool 1's container, makes and
 #                        funds the wallets C, D, E, F (p1-sites.sh), puts them on the registry list (p1-enroll.sh) and
 #                        writes experiments/pipeline/sites.json (id, name, region, sector, wallet address of each site)
-#   ./sites.sh start     preflight, then the page server, 4 gateways and 4 groups of 6 sensors; leaves everything
+#   ./sites.sh start     preflight, then the page server, 4 gateways and 4 groups of sensors (26); leaves everything
 #                        running; prints the address of the page and the ssh tunnel command
 #   ./sites.sh stop      sensors first (waits for them), then the gateways, then the page server
 #   ./sites.sh status    processes, chain tip, last batch of each site, state of the sites on the page
@@ -15,8 +16,11 @@
 # The four sites (the id goes on the chain; name, region and sector are only in sites.json):
 #   C AGR-MEN-01 Vineyard    Mendrisio       Agriculture   VIN_001..006  soil_moisture, temperature, humidity
 #   D AGR-MAG-01 Orchard     Magadino plain  Agriculture   ORC_001..006  soil_moisture, water_use
-#   E ENE-LUG-01 Solar plant Lugano          Energy        SOL_001..006  power, power, voltage
+#   E ENE-LUG-01 Solar plant Lugano          Energy        SOL_001..008  power x3, voltage, then 2 batteries
+#                                                                        (SOL_005 + 006 = battery 1, SOL_007 + 008 = battery 2;
+#                                                                         each battery = battery_charge, battery_temp)
 #   F ENE-BEL-01 Substation  Bellinzona      Energy        SUB_001..006  consumption, frequency
+# Sensor i of a site takes the kind kinds[i % number of kinds]; the sensor count of each site is in SITE_TABLE below.
 #
 # Where it runs (setting CHAIN_HOST, see host.sh), the same as demo.sh:
 #   local (default on Linux): you are INSIDE the Ubuntu VM; the repository is in ~/cardano-seed-testnet.
@@ -45,11 +49,10 @@ LOGDIR=/tmp/sites-logs               # logs and pid file of the sites (demo.sh u
 RUNPREFIX=/tmp/sites-run             # outbox folders: /tmp/sites-run-<time>
 QUEUE_PREFIX=$LOGDIR/queue           # the sensors keep waiting readings in <prefix>-<letter>.jsonl (same file after a restart)
 DEMO_LOGDIR=/tmp/demo-logs           # the leader demo's pid folder (only looked at, to refuse to start next to it)
-B=100; T=10                          # gateway batch: 100 readings or 10 s (6 sensors every 2 s give ~30 per batch)
+B=100; T=10                          # gateway batch: 100 readings or 10 s (a site of 6 or 8 sensors sends 30 to 40 per batch)
 RETRY=5                              # seconds between resends of a pending batch
 FINAL_BLOCKS=60                      # a batch is final 60 blocks deep
 SILENT=90                            # the page marks a sensor silent after this many seconds without a reading
-SENSORS=6                            # sensors per site
 INTERVAL=2                           # seconds between two readings of one sensor
 SEQ_STEP=1000000                     # sequence numbers of site k start at <epoch> + k * SEQ_STEP (never reused after a restart)
 FIRST_BATCH_WAIT=150                 # start: seconds to wait for the first batch of every site (only a warning)
@@ -57,11 +60,14 @@ FIRST_BATCH_POLL=3                   # start: seconds between two looks at the g
 TIP_TRIES=10; TIP_TRY_WAIT=3         # preflight: up to 10 looks, 3 s apart (30 s), for a new block
 KUPO_MAX_BEHIND=30                   # preflight: Kupo counts as caught up when it is at most 30 slots behind the node
 PAGE_TRIES=20; PAGE_TRY_WAIT=2       # start: up to 20 looks, 2 s apart (40 s), for the page server to answer
-# The sites, one per line:  wallet | id on the chain | name | region | sector | sensor prefix | kinds | sensor port
-SITE_TABLE="C|AGR-MEN-01|Vineyard|Mendrisio|Agriculture|VIN|soil_moisture,temperature,humidity|9121
-D|AGR-MAG-01|Orchard|Magadino plain|Agriculture|ORC|soil_moisture,water_use|9122
-E|ENE-LUG-01|Solar plant|Lugano|Energy|SOL|power,power,voltage|9123
-F|ENE-BEL-01|Substation|Bellinzona|Energy|SUB|consumption,frequency|9124"
+# The sites, one per line:
+#   wallet | id on the chain | name | region | sector | sensor prefix | kinds | number of sensors | sensor port
+# Sensor i takes the kind kinds[i % number of kinds]. The solar plant lists its 8 kinds in full: three power sensors, one
+# voltage sensor, then two batteries (charge, temperature) one after the other.
+SITE_TABLE="C|AGR-MEN-01|Vineyard|Mendrisio|Agriculture|VIN|soil_moisture,temperature,humidity|6|9121
+D|AGR-MAG-01|Orchard|Magadino plain|Agriculture|ORC|soil_moisture,water_use|6|9122
+E|ENE-LUG-01|Solar plant|Lugano|Energy|SOL|power,power,power,voltage,battery_charge,battery_temp,battery_charge,battery_temp|8|9123
+F|ENE-BEL-01|Substation|Bellinzona|Energy|SUB|consumption,frequency|6|9124"
 SITE_LETTERS="C D E F"
 
 VPIPE=$REPO/experiments/pipeline     # the pipeline folder on the chain host (relative to $HOME there)
@@ -120,6 +126,9 @@ ctr() { vmd "docker exec -e P0_DIR=$P0_DIR $CTR $*"; }
 
 # sites: print the site table, one site per line (the fields are split by the caller with IFS='|')
 sites() { printf '%s\n' "$SITE_TABLE"; }
+
+# total_sensors: the number of sensors of all sites together (the sum of the sensor column of the table)
+total_sensors() { sites | awk -F'|' '{ n += $8 } END { print n }'; }
 
 # sync_files: Mac mode: copy the pipeline, demo and contract script folders to the chain host. Local mode: nothing.
 # sites.json is never overwritten by this copy (setup writes it and copies it on its own).
@@ -296,7 +305,7 @@ running_count() { vm "$(running_cmd "$1")" | tail -1; }
 # preflight_processes: nothing of the sites runs yet, no leader demo and no other pipeline process, the ports are free
 preflight_processes() {
   local n leftovers p busy="" ports="$PORT"
-  for p in $(sites | cut -d'|' -f8); do ports="$ports $p"; done
+  for p in $(sites | cut -d'|' -f9); do ports="$ports $p"; done
   if [ $DRY = 1 ]; then
     vmd "$(running_cmd $LOGDIR)"; vmd "$(running_cmd $DEMO_LOGDIR)"; remote leftovers
     for p in $ports; do remote portfree $p; done
@@ -388,13 +397,14 @@ start_gateway() {
   remote start gw$letter $VPIPE "$cmd" | tail -1
 }
 
-# start_sensors LETTER PORT PREFIX KINDS SITE_NO: the $SENSORS sensors of one site. SITE_NO = number of the site (1..4):
-# the sequence numbers start at <epoch> + SITE_NO * SEQ_STEP, so a restarted sensor never reuses a number. The waiting
-# readings are kept in a queue file with a fixed name per site, so they survive a restart.
+# start_sensors LETTER PORT PREFIX KINDS COUNT SITE_NO: the COUNT sensors of one site. SITE_NO = number of the site (1..4):
+# the sequence numbers start at <epoch> + SITE_NO * SEQ_STEP, so a restarted sensor never reuses a number (the step is
+# far larger than any run, and it does not depend on how many sensors a site has). The waiting readings are kept in a
+# queue file with a fixed name per site, so they survive a restart.
 start_sensors() {
-  local letter=$1 port=$2 prefix=$3 kinds=$4 site_no=$5 cmd seq
+  local letter=$1 port=$2 prefix=$3 kinds=$4 count=$5 site_no=$6 cmd seq
   seq=$(( $(date +%s) + SEQ_STEP * site_no ))
-  cmd="python3 -u sensor.py --sensors $SENSORS --interval $INTERVAL --port $port --prefix $prefix --kinds $kinds"
+  cmd="python3 -u sensor.py --sensors $count --interval $INTERVAL --port $port --prefix $prefix --kinds $kinds"
   cmd="$cmd --outlier-pct 0 --seq-start $seq --queue-file $QUEUE_PREFIX-$letter.jsonl"
   remote start sensors$letter $VPIPE "$cmd" | tail -1
 }
@@ -443,7 +453,7 @@ on_int() { say; say "interrupted: stopping what was started"; stop_all; exit 130
 
 # start_processes: the page server, then the gateway and the sensor group of every site (sets RUN, the run directory)
 start_processes() {
-  local letter id port prefix kinds site_no=0
+  local letter id port prefix kinds count site_no=0
   if [ $DRY = 1 ]; then remote newrun; RUN="$RUNPREFIX-<time>"; else RUN=$(remote newrun | tail -1); fi
   say "  $(start_server)"
   if [ $DRY = 0 ]; then
@@ -454,10 +464,10 @@ start_processes() {
     wait_page
   fi
   start_tunnel
-  while IFS="|" read -r letter id _name _region _sector prefix kinds port; do
+  while IFS="|" read -r letter id _name _region _sector prefix kinds count port; do
     site_no=$((site_no + 1))
     say "  $(start_gateway $letter $id $port)"
-    say "  $(start_sensors $letter $port $prefix $kinds $site_no)"
+    say "  $(start_sensors $letter $port $prefix $kinds $count $site_no)"
   done <<EOF
 $(sites)
 EOF
@@ -498,7 +508,7 @@ cmd_start() {
   preflight_chain
   preflight_sites
 
-  hr "start: page server, 4 gateways, 4 groups of $SENSORS sensors"
+  hr "start: page server, 4 gateways, 4 groups of sensors ($(total_sensors) sensors)"
   trap on_int INT TERM        # Ctrl-C from here on stops what was already started
   STARTED=1
   start_processes
