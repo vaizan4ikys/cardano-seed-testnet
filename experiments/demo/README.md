@@ -145,20 +145,23 @@ On the machine that runs the chain (the VM in local mode, `seedvm` in Mac mode):
 
 Open it in the browser. It keeps no data of its own: everything is read from the chain through Kupo about every 2 seconds.
 
-**Under the header:** on the left three big buttons, **Sensors**, **Trust** and **Details** (they replace the old small tabs). On the right the box **"Live demo - step N of 4"**
-with 4 progress bars, the title of the step and one line of what is happening right now. `demo.sh` posts this text to the page.
+**Layout:** on the left four big buttons, **Overview**, **Sensors**, **Trust** and **Details**, and under them the chain status (connected, block number, time of the data).
+On the right the box **"Live demo - step N of 4"** (only while a demo runs) with 4 progress bars, the title of the step and one line of what is happening right now. `demo.sh` posts this text to the page.
 During the live steps the page **switches to the matching view (Trust or Sensors) by itself**, so the presenter does not need to click or to look at the terminal.
-When no demo runs the box says "No demo running"; after `--show` it says "Live demo finished" for 2 minutes. You can still click the buttons at any time.
+When no demo runs the box is hidden; after `--show` it says "Live demo finished" for 2 minutes. You can still click the buttons at any time.
 
-**Header (always visible)**
+**View Overview** (the first view, fills the whole screen without scrolling)
 
-| number | meaning |
+| part | meaning |
 |---|---|
-| Sensors live | sensors that sent a new reading in the last `DEMO_SILENT` seconds, out of all sensors seen on the chain (for example "10 of 10") |
-| Readings stored permanently | readings in batches that are **final**: 60 blocks deep, so nobody can change or remove them any more. It starts to grow about 5 minutes after the first batch |
-| Approved gateways | gateways on the registry list, out of the gateways the page knows by name. Read from the chain. In the live demo: "1 of 2" at the start, "2 of 2" after step 3, "1 of 2" after the revoke in step 4, "2 of 2" after step 5 |
+| Status line | one line "OK. Everything works: ..." when all sites are fine; otherwise one line for each site with a problem (for example "SUB_004 sends no data for 95 s") |
+| Four tiles | Sites active, Sensors live (a new reading in the last `DEMO_SILENT` seconds, for example "10 of 10"), Readings on the blockchain, Stored permanently (readings in batches that are **final**: 60 blocks deep, so nobody can change them any more; it starts to grow about 5 minutes after the first batch) |
+| Agriculture (green) | for each site: soil moisture, temperature, humidity, water use (only what the site has); a bar for each soil sensor with a dashed line at 20 %; a blue line "... needs water" for each dry sensor |
+| Energy (yellow) | solar generation and substation load as filling bars, the two batteries (charge and temperature), grid voltage and frequency with their normal band. In the leader demo (gateways GW01 and GW02, no site names) there are no energy sensors: the panel is hidden |
+| Sites | one row for each gateway: sensors live, last data, readings stored, status OK / Issue / Starting |
+| Latest records | the 5 newest batches: time, site, readings, "Pending" (in a block) or "Permanent" (final). Click it to open Details |
 
-Top right: "Blockchain connected - block N" (green) or "not reachable" (red).
+In the leader demo the sites are called GW01 and GW02. The gateways on the registry list ("Approved") are shown in the view Trust.
 
 **View Sensors** (for everyone)
 
@@ -185,7 +188,7 @@ The whole presentation is 5 minutes; the live part is about 1.5 to 2 minutes. Th
 
 `./experiments/demo/demo.sh --prepare` runs step 0 (preflight: the chain makes blocks, the indexer is caught up, the clock is right, the registry has GW01 on it and GW02 not)
 and step 1 (the page server, in Mac mode the ssh tunnel, gateway GW01 approved, 10 sensors). It ends with `READY ...`.
-Open the page. *You should see:* "Chain connected", GW01 "Approved", "Sensors live 10 of 10", header "Approved gateways 1 of 2", the box "No demo running".
+Open the page. *You should see:* "Connected" in the left column, the Overview with "Sensors live 10 of 10", GW01 "Approved" in the view Trust, no box "Live demo".
 Leave it alone: after about 5 minutes the first batches are "Final" and "Readings stored permanently" shows a number.
 (A fresh chain has no old sensors; sensors from earlier runs turn Silent after 30 s.)
 

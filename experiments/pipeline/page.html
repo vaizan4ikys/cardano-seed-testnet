@@ -9,37 +9,56 @@
     --bg: #f6f7f9; --panel: #ffffff; --text: #1c2430; --muted: #5d6877; --line: #dde1e7;
     --accent: #2457c5; --ok: #1b7f4b; --ok-bg: #e0f3e8; --warn: #915a00; --warn-bg: #fdf0d0;
     --bad: #b3261e; --bad-bg: #fbe3e1; --info-bg: #e6edfb; --bar: #c9d1dc;
-    /* sector colours: categorical slots 1 and 2 of the dataviz palette, validated on the panel colour; grey for other sectors */
-    --sector-a: #2a78d6; --sector-b: #eb6834; --sector-other: #8b95a3;
+    /* Overview colours (dataviz skill, checked with its validator in light and dark mode):
+       Agriculture = green (series slot 6), Energy = yellow (slot 4), water and calm advice = blue (slot 1).
+       Yellow is only used for fills (bars, batteries, markers); the text on it is the normal dark ink. */
+    --agri: #008300; --agri-tint: #eef7ee;
+    --energy: #eda100; --energy-tint: #fdf6e1;
+    --water: #2a78d6; --other: #8b95a3; --other-tint: #f0f2f5;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #12161c; --panel: #1b2129; --text: #e4e8ee; --muted: #9aa5b4; --line: #2e3744;
       --accent: #7ea6ff; --ok: #5fd08f; --ok-bg: #173325; --warn: #f0b84d; --warn-bg: #3a2d10;
       --bad: #ff8a80; --bad-bg: #3d1c1a; --info-bg: #1d2b47; --bar: #38424f;
-      --sector-a: #3987e5; --sector-b: #d95926; --sector-other: #7d8898;
+      --agri: #008300; --agri-tint: #142a1a;
+      --energy: #c98500; --energy-tint: #2b2512;
+      --water: #3987e5; --other: #7d8898; --other-tint: #222a34;
     }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 20px; }
-  .top { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
-  header h1 { font-size: 18px; margin: 0 8px 0 0; font-weight: 650; }
-  .conn { margin-left: auto; font-size: 13px; color: var(--muted); }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--bar); margin-right: 6px; }
-  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
-  /* layout: the four view buttons stacked on the left, the view on the right */
-  .layout { max-width: 1680px; margin: 0 auto; padding: 16px 20px 40px; display: grid;
-            grid-template-columns: 188px minmax(0, 1fr); gap: 0 24px; align-items: start; }
-  nav { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 10px; }
-  nav button { font: inherit; font-size: 17px; font-weight: 650; width: 100%; padding: 14px 18px; text-align: left;
-               border-radius: 10px; background: var(--panel); color: var(--text); border: 1px solid var(--line); cursor: pointer; }
+  html, body { height: 100%; }
+  /* the page fills the screen: the banner (when shown) on top, then the left column and the view */
+  body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; height: 100dvh;
+         overflow: hidden; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .layout { flex: 1; min-height: 0; padding: 14px 16px; display: grid; grid-template-columns: clamp(230px, 15vw, 280px) minmax(0, 1fr); gap: 16px; }
+  /* ---- left column: name, the four big view buttons (about half of the height), chain status */
+  .side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .brand { padding: 2px 6px; }
+  .brand b { display: block; font-size: 22px; font-weight: 700; letter-spacing: .01em; }
+  .brand span { font-size: 12.5px; color: var(--muted); }
+  nav { flex: 0 0 52%; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+  nav button { flex: 1; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto auto 1fr; column-gap: 14px;
+               align-items: center; font: inherit; text-align: left; padding: 8px 16px; border-radius: 12px; background: var(--panel);
+               color: var(--text); border: 1px solid var(--line); cursor: pointer; }
   nav button:hover { border-color: var(--accent); }
   nav button.on { background: var(--accent); border-color: var(--accent); color: var(--panel); }
   nav button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  .phase { min-height: 64px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px;
-           background: var(--bg); display: flex; flex-direction: column; justify-content: center; }
+  nav button svg { grid-row: 2 / span 2; width: clamp(28px, 3.6vh, 40px); height: clamp(28px, 3.6vh, 40px); fill: none; stroke: currentColor;
+                   stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  nav .b-label { grid-row: 2; font-size: clamp(18px, 2.4vh, 25px); font-weight: 650; line-height: 1.2; }
+  nav .b-hint { grid-row: 3; font-size: 13px; line-height: 1.3; opacity: .75; }
+  .chain { flex: 1; min-height: 0; padding: 14px 16px; display: flex; flex-direction: column; justify-content: space-evenly; gap: 6px; }
+  .chain .c-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .chain .c-state { font-size: 15px; font-weight: 650; }
+  .chain .c-block { font-size: clamp(26px, 3.6vh, 38px); font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .chain .c-age { font-size: 13px; color: var(--muted); }
+  .chain .c-clock { font-size: clamp(20px, 2.6vh, 28px); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--bar); margin-right: 8px; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+  /* ---- the live-demo box (posted by demo.sh) */
+  .phase { min-height: 64px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px;
+           background: var(--bg); display: flex; flex-direction: column; justify-content: center; flex: none; }
   .phase.idle { display: none; }
   .phase.live { background: var(--info-bg); border-color: var(--accent); }
   .phase .label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); display: flex;
@@ -53,68 +72,169 @@
   .phase .detail { font-size: 14px; color: var(--muted); }
   @keyframes blink { 50% { opacity: .25; } }
   @media (prefers-reduced-motion: reduce) { .phase.live .label .live-dot { animation: none; } }
-  main { min-width: 0; }
-  /* ---- Overview. Sector colours: blue + orange, checked with the dataviz validator (light and dark, see :root) ---- */
-  .sec-0 { --sector: var(--sector-a); } .sec-1 { --sector: var(--sector-b); } .sec-x { --sector: var(--sector-other); }
-  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
-  .info-line { display: flex; gap: 10px; align-items: flex-start; background: var(--info-bg); border: 1px solid var(--line);
-               border-radius: 8px; padding: 9px 14px; margin-bottom: 8px; font-size: 15px; }
-  .info-line svg { flex: none; width: 18px; height: 18px; margin-top: 2px; fill: var(--accent); }
-  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
-  .tile { padding: 14px 18px 12px; }
-  .tile .label { font-size: 15px; font-weight: 600; color: var(--muted); }
-  .tile .value { font-size: clamp(38px, 3.4vw, 60px); font-weight: 650; line-height: 1.1; margin: 4px 0 2px; }
-  .tile .value small { font-size: .42em; font-weight: 500; color: var(--muted); }
-  .tile .note { font-size: 13px; color: var(--muted); }
-  .sites { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
-  .site { padding: 16px 18px 14px; }
-  .site .region { font-size: clamp(24px, 2vw, 34px); font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; }
-  .site .sitename { font-size: 17px; margin-top: 4px; }
-  .site .tags { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin: 10px 0 12px; }
-  .chip { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; border: 1px solid var(--line); border-radius: 12px; padding: 2px 11px 2px 9px; }
-  .chip i, .legend i { width: 10px; height: 10px; border-radius: 3px; background: var(--sector); }
-  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 2px 11px; border-radius: 12px; font-size: 14px; font-weight: 650; }
-  .pill i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-  .site dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; font-size: 14.5px; }
-  .site dt { color: var(--muted); } .site dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
-  .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 14px; margin-bottom: 16px; }
-  .panel { padding: 14px 18px 16px; }
-  .panel h2 { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; font-size: 18px; }
-  .panel h2 i { width: 12px; height: 12px; border-radius: 3px; background: var(--sector); }
-  .metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; }
-  .metric .m-label { font-size: 14px; color: var(--muted); }
-  .metric .m-value { font-size: clamp(26px, 2.2vw, 36px); font-weight: 650; line-height: 1.15; }
-  .metric .m-value small { font-size: .5em; font-weight: 500; color: var(--muted); margin-left: 3px; }
-  .metric .m-note { font-size: 12.5px; color: var(--muted); }
-  .hist { padding: 14px 18px 12px; position: relative; }
-  .hist-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-bottom: 6px; }
-  .hist-head h2 { margin: 0; font-size: 17px; }
-  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-left: auto; font-size: 14px; }
-  .legend span { display: inline-flex; align-items: center; gap: 6px; }
-  button.link { font: inherit; font-size: 13px; padding: 2px 10px; border: 1px solid var(--line); color: var(--text); background: none; border-radius: 6px; cursor: pointer; }
-  button.link:hover { border-color: var(--accent); }
-  #hchart { width: 100%; height: 300px; display: block; cursor: crosshair; touch-action: pan-y; }
-  #hchart text { fill: var(--muted); font-size: 12px; font-family: inherit; }
-  #hchart .grid { stroke: var(--line); stroke-width: 1; }
-  #hchart .axis { stroke: var(--bar); stroke-width: 1; }
-  #hchart .seg { fill: var(--sector); }
-  #hchart .band { fill: var(--line); opacity: .55; }
-  #htip { position: absolute; display: none; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
-          border-radius: 6px; padding: 7px 10px; font-size: 13px; box-shadow: 0 2px 10px rgba(0,0,0,.18); white-space: nowrap; z-index: 4; }
-  #htip b { font-size: 15px; font-variant-numeric: tabular-nums; }
-  #htip .row { display: flex; align-items: center; gap: 7px; }
-  #htip .row i { width: 12px; height: 3px; border-radius: 2px; background: var(--sector); }
-  #htable { display: none; max-height: 300px; overflow: auto; }
-  .hist.table #htable { display: block; } .hist.table #hchart { display: none; }
-  @media (min-width: 1100px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  @media (min-width: 1200px) { .sites { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-  @media (max-width: 860px) {
-    .layout { grid-template-columns: 1fr; padding: 12px 14px 32px; }
-    nav { position: static; flex-direction: row; margin-bottom: 14px; }
-    nav button { flex: 1; text-align: center; padding: 10px 6px; font-size: 15px; }
-  }
-  @media (max-width: 560px) { .tiles, .sites, .metrics { grid-template-columns: 1fr; } }
+  /* ---- the right side: the live-demo box, then the selected view (the Overview stretches to the full height) */
+  main { min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; }
   .tab { display: none; } .tab.on { display: block; }
+  #tab-overview.on { display: grid; flex: 1 0 auto; min-height: 720px; gap: 12px; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  svg.i { width: 18px; height: 18px; flex: none; fill: currentColor; }
+  /* ---- Overview: status line */
+  .status { display: flex; gap: 10px; align-items: flex-start; padding: 10px 16px; font-size: 16px; }
+  .status svg.i { margin-top: 2px; }
+  .status.ok svg.i { color: var(--ok); }
+  .status.info { background: var(--info-bg); }
+  .status.info svg.i { color: var(--accent); }
+  .status .lines { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  /* ---- Overview: four tiles */
+  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .tile { padding: clamp(6px, 1.2vh, 14px) 16px; }
+  .tile .label { font-size: 14px; font-weight: 600; color: var(--muted); }
+  .tile .value { font-size: clamp(26px, 4.4vh, 50px); font-weight: 650; line-height: 1.1; margin: 2px 0 1px; font-variant-numeric: tabular-nums; }
+  .tile .value small { font-size: .42em; font-weight: 500; color: var(--muted); }
+  .tile .note { font-size: 12.5px; color: var(--muted); }
+  /* ---- Overview: the two sector panels (green and yellow) */
+  .panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-height: 0; }
+  .panels.one { grid-template-columns: minmax(0, 1fr); }
+  .panel { padding: 12px 18px 14px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px; min-height: 0;
+           border-top: 5px solid var(--sector); background: var(--tint); }
+  .panel.agri { --sector: var(--agri); --tint: var(--agri-tint); }
+  .panel.energy { --sector: var(--energy); --tint: var(--energy-tint); }
+  .panel.other { --sector: var(--other); --tint: var(--other-tint); }
+  .panel .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
+  .panel h2 { margin: 0; font-size: clamp(18px, 2.2vh, 22px); }
+  .panel .head span { font-size: 13px; color: var(--muted); }
+  .blk-title { font-size: clamp(12px, 1.3vh, 14px); font-weight: 650; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 5px; }
+  .blk-title span { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 8px; }
+  .panel.waiting { justify-content: flex-start; }
+  .wait { color: var(--muted); font-size: 15px; padding: 6px 0; }
+  .none { color: var(--muted); font-size: 13.5px; }
+  /* agriculture: one row per site */
+  .mini { font-size: clamp(14px, 1.9vh, 20px); }
+  .mini { table-layout: fixed; }
+  .mini th { padding: 3px 6px; font-size: clamp(10.5px, 1.2vh, 13px); letter-spacing: 0; white-space: normal; line-height: 1.2; vertical-align: bottom; }
+  .mini th:first-child, .mini td:first-child { width: 33%; }
+  .mini td { padding: clamp(4px, 1.1vh, 14px) 6px; border-bottom-color: color-mix(in srgb, var(--text) 10%, transparent); }
+  .mini td:first-child, .mini th:first-child { padding-left: 0; }
+  .mini th .unit { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .mini td.num b { font-weight: 650; font-size: 1.1em; }
+  /* soil moisture bars: one per sensor, dashed line = dry limit */
+  .soil { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: clamp(8px, 2vh, 24px) 22px; }
+  .soil-row .s-head { display: flex; align-items: baseline; gap: 8px; font-size: clamp(13.5px, 1.55vh, 17px); line-height: 1.25; }
+  .soil-row .s-id { font-weight: 650; }
+  .soil-row .s-site { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .soil-row .s-val { font-variant-numeric: tabular-nums; font-weight: 650; display: inline-flex; align-items: center; gap: 4px; }
+  .soil-row.dry .s-val { color: var(--water); }
+  .soil-row.dry .s-val svg.i { width: 15px; height: 15px; }
+  .track { position: relative; height: clamp(12px, 1.9vh, 20px); border-radius: 4px; background: var(--bar); overflow: hidden; }
+  .track i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--sector); border-radius: 0 4px 4px 0; }
+  .soil-row .track { overflow: visible; margin-top: 3px; }
+  .soil-row .track i { background: var(--agri); }
+  .soil-row.dry .track i { background: var(--water); }
+  .soil-row.silent .track i { background: var(--other); }
+  .soil-row .track u { position: absolute; top: -3px; bottom: -3px; border-left: 2px dashed var(--text); text-decoration: none; }
+  .advice { display: flex; flex-direction: column; gap: 5px; }
+  .advice .adv { display: flex; gap: 9px; align-items: flex-start; background: var(--info-bg); border-radius: 8px; padding: 7px 12px; font-size: clamp(14.5px, 1.8vh, 19px); }
+  .advice .adv svg.i { color: var(--water); margin-top: 1px; }
+  .advice .adv.fine { background: none; padding-left: 0; color: var(--muted); }
+  .advice .adv.fine svg.i { color: var(--ok); }
+  /* energy: meters, batteries, scales with a normal band */
+  .meter .m-head, .scale .m-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .meter .m-name, .scale .m-name { font-size: clamp(14px, 1.6vh, 17px); font-weight: 600; }
+  .meter .m-val { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meter .m-val b { font-size: clamp(22px, 3vh, 30px); color: var(--text); font-weight: 650; }
+  .meter .track { margin: 3px 0 0; height: clamp(16px, 2.3vh, 24px); }
+  .ticks { position: relative; height: 18px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .ticks span { position: absolute; top: 3px; transform: translateX(-50%); white-space: nowrap; }
+  .ticks span::before { content: ""; position: absolute; left: 50%; top: -4px; height: 4px; border-left: 1px solid var(--muted); }
+  .ticks span.first { transform: none; } .ticks span.first::before { left: 0; }
+  .ticks span.end { transform: translateX(-100%); } .ticks span.end::before { left: 100%; }
+  .batts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 18px; }
+  .batt { display: flex; align-items: center; gap: 12px; }
+  .batt svg.bt { width: clamp(80px, 8vw, 130px); flex: none; }
+  .batt svg.bt .out { fill: none; stroke: var(--text); stroke-width: 2; }
+  .batt svg.bt .nub { fill: var(--text); }
+  .batt svg.bt .fill { fill: var(--energy); }
+  .batt.silent svg.bt .fill { fill: var(--other); }
+  .batt .b-name { font-size: clamp(13.5px, 1.5vh, 16px); font-weight: 600; }
+  .batt .b-pct { font-size: clamp(22px, 3.6vh, 38px); font-weight: 650; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .batt .b-pct small { font-size: .55em; font-weight: 500; color: var(--muted); }
+  .batt .b-temp { display: flex; align-items: center; gap: 4px; font-size: clamp(14px, 1.6vh, 17px); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .batt .b-temp svg.i { width: 15px; height: 15px; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 22px; }
+  .scale .m-val { font-size: clamp(17px, 2.2vh, 22px); font-weight: 650; font-variant-numeric: tabular-nums; }
+  .scale .m-state { font-size: 12.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+  .scale .m-state svg.i { width: 14px; height: 14px; }
+  .scale .m-state.out { color: var(--accent); }
+  .band { position: relative; height: clamp(14px, 1.8vh, 20px); margin-top: 6px; border-radius: 4px; background: var(--bar); }
+  .band .norm { position: absolute; top: 0; bottom: 0; background: var(--energy); border-radius: 3px; }
+  .band .mark { position: absolute; top: -4px; bottom: -4px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--text);
+                box-shadow: 0 0 0 2px var(--tint); }
+  /* ---- Overview: sites table and the latest records */
+  .lower { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 12px; }
+  .lower .box { padding: 10px 16px 8px; min-width: 0; }
+  .lower h2 { margin: 0 0 2px; font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .lower table { font-size: clamp(13.5px, 1.55vh, 17px); }
+  .lower td { padding: clamp(3px, .9vh, 12px) 8px; white-space: nowrap; }
+  .lower th { padding: 5px 8px; }
+  .lower td:first-child, .lower th:first-child { padding-left: 0; }
+  .lower td:last-child, .lower th:last-child { padding-right: 0; }
+  .sw { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; background: var(--other); }
+  .sw.agri { background: var(--agri); } .sw.energy { background: var(--energy); }
+  .pill { display: inline-flex; align-items: center; gap: 5px; padding: 1px 10px 1px 7px; border-radius: 12px; font-size: 13px; font-weight: 650; white-space: nowrap; }
+  .pill svg.i { width: 14px; height: 14px; }
+  .pill.dot-grey i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin: 0 1px; }
+  .no-sector .col-sector { display: none; }
+  tr.link { cursor: pointer; } tr.link:hover td { background: var(--bg); }
+  @media (max-width: 1500px) and (min-width: 1101px) { .hide-mid { display: none; } .lower { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); } .lower td, .lower th { padding-left: 6px; padding-right: 6px; } }
+  @media (max-width: 1100px) and (min-width: 1001px) { .hide-mid { display: none; } }
+  @media (min-width: 1501px) { .hide-wide { display: none; } }
+  @media (max-width: 1100px) { .lower { grid-template-columns: minmax(0, 1fr); } }
+  /* laptop height (about 800 px): a tighter version of the same layout, so the Overview still fits without scrolling */
+  @media (max-height: 880px) and (min-width: 1001px) {
+    #tab-overview.on { gap: 10px; }
+    .tile .note { display: none; }
+    .tile .label { font-size: 13px; }
+    .panel { padding: 8px 16px 10px; gap: 6px; }
+    .mini td { padding: 3px 6px; }
+    .soil { gap: 6px 22px; }
+    .meter .track { height: 16px; }
+    .ticks { height: 16px; }
+    .batt svg.bt { width: 84px; }
+    .lower .box { padding: 8px 16px 6px; }
+    .lower td { padding: 3px 8px; }
+    .lower th { padding: 3px 8px; }
+    .advice .adv { padding: 5px 12px; }
+  }
+  /* small screens: everything is stacked and the page scrolls */
+  @media (max-width: 1000px) {
+    body { height: auto; overflow: visible; }
+    .layout { display: block; padding: 12px 14px 32px; }
+    .side { flex-direction: column; margin-bottom: 14px; gap: 10px; }
+    .brand { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    nav { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    nav button { padding: 10px 12px; grid-template-rows: auto auto; }
+    nav button svg { grid-row: 1 / span 2; }
+    nav .b-label { grid-row: 1; align-self: end; } nav .b-hint { grid-row: 2; align-self: start; font-size: 12px; }
+    .chain { flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; padding: 10px 14px; }
+    .chain .c-title, .chain .c-age { display: none; }
+    .chain .c-block { font-size: 18px; } .chain .c-clock { font-size: 16px; }
+    main { overflow: visible; }
+    #tab-overview.on { display: flex; flex-direction: column; min-height: 0; }
+    .panels { grid-template-columns: minmax(0, 1fr); }
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .pair { grid-template-columns: minmax(0, 1fr); }
+    .hide-narrow { display: none; }
+    .lower .box { overflow-x: auto; padding: 10px 12px 8px; }
+    .lower td:first-child { white-space: normal; }
+    .lower td, .lower th { padding-left: 4px; padding-right: 4px; }
+    .lower th { font-size: 10px; letter-spacing: 0; }
+    .lower table { font-size: 13.5px; }
+    .mini th { font-size: 9.5px; padding: 3px 3px; } .mini td { padding: 5px 3px; font-size: 14px; }
+    .mini th:first-child, .mini td:first-child { width: 29%; }
+    .tile .value { font-size: 30px; }
+  }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 16px; padding: 14px 16px; }
   h2 { font-size: 16px; margin: 0 0 4px; }
   h3 { font-size: 14px; margin: 14px 0 8px; }
@@ -176,21 +296,38 @@
 </style>
 </head>
 <body>
-<header>
-  <div class="top">
-    <h1>CyberTel · sensor data on a private blockchain</h1>
-    <div class="conn" id="conn">-</div>
-  </div>
-</header>
 <div id="banner" class="banner"></div>
 
 <div class="layout">
-<nav aria-label="Views">
-  <button data-tab="overview" class="on">Overview</button>
-  <button data-tab="sensors">Sensors</button>
-  <button data-tab="trust">Trust</button>
-  <button data-tab="details">Details</button>
-</nav>
+<aside class="side">
+  <div class="brand"><b>CyberTel</b><span>sensor data on a private blockchain</span></div>
+  <nav aria-label="Views">
+    <button data-tab="overview" class="on">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>
+      <span class="b-label">Overview</span><span class="b-hint">the whole picture</span>
+    </button>
+    <button data-tab="sensors">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-8 5 16 3-8h5"/></svg>
+      <span class="b-label">Sensors</span><span class="b-hint">every sensor's graph</span>
+    </button>
+    <button data-tab="trust">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+      <span class="b-label">Trust</span><span class="b-hint">who may write to the chain</span>
+    </button>
+    <button data-tab="details">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3.5" cy="6" r="1"/><circle cx="3.5" cy="12" r="1"/><circle cx="3.5" cy="18" r="1"/></svg>
+      <span class="b-label">Details</span><span class="b-hint">every record on the chain</span>
+    </button>
+  </nav>
+  <div class="box chain" id="chain">
+    <div class="c-title">Blockchain</div>
+    <div class="c-state" id="c-state">-</div>
+    <div class="c-block" id="c-block">-</div>
+    <div class="c-age" id="c-age"></div>
+    <div class="c-title">Time of the data</div>
+    <div class="c-clock" id="c-clock">-</div>
+  </div>
+</aside>
 
 <main>
   <div class="phase idle" id="phase" aria-live="polite">
@@ -200,20 +337,23 @@
   </div>
 
   <div class="tab on" id="tab-overview">
-    <div id="ov-info"></div>
+    <div class="box status" id="ov-status" role="status"></div>
     <div class="tiles" id="ov-tiles"></div>
-    <div class="sites" id="ov-sites"></div>
     <div class="panels" id="ov-panels"></div>
-    <div class="box hist" id="ov-hist" hidden>
-      <div class="hist-head">
-        <h2 id="h-title">Readings stored on the blockchain per minute</h2>
-        <span class="muted small" id="h-note">times in UTC</span>
-        <div class="legend" id="h-legend"></div>
-        <button class="link" id="h-toggle" type="button">Show as table</button>
+    <div class="lower">
+      <div class="box"><h2>Sites</h2>
+        <table id="ov-sites-table">
+          <thead><tr><th>Site</th><th class="col-sector hide-narrow hide-mid">Sector</th><th class="num">Sensors live</th><th class="num">Last data</th>
+            <th class="num hide-narrow">Readings stored</th><th>Status</th></tr></thead>
+          <tbody id="ov-sites"></tbody>
+        </table>
       </div>
-      <svg id="hchart" viewBox="0 0 900 300" role="img" aria-label="Readings stored on the blockchain per minute, stacked by sector"></svg>
-      <div id="htable"></div>
-      <div id="htip"></div>
+      <div class="box"><h2>Latest records on the blockchain</h2>
+        <table>
+          <thead><tr><th>Time (UTC)</th><th>Site</th><th class="num hide-narrow hide-mid">Readings</th><th>Status</th></tr></thead>
+          <tbody id="ov-records"></tbody>
+        </table>
+      </div>
     </div>
   </div>
   <div class="tab" id="tab-sensors">
@@ -291,32 +431,30 @@
   var POLL_MS = 2000;                 // how often the page asks the server for /api/state
   var REQUEST_TIMEOUT_MS = 5000;
   var STALE_BATCH_FACTOR = 2;         // no new batch for more than this many times "silent after" = issue (same rule as the server)
-  // Sectors keep one fixed colour slot (sec-0 blue, sec-1 orange); any other sector gets the grey one.
-  var SECTOR_ORDER = ["Agriculture", "Energy"];
-  var SECTOR_SLOT_OTHER = "sec-x";
-  var NO_SECTOR_ALL = "All sensors";  // panel title when no site has a sector (old gateways.json)
-  var NO_SECTOR_REST = "Other sensors"; // panel title for sensors without a sector next to sensors with one
-  // Headline values of a sector panel: shown in this order, only for kinds that exist.
-  var KINDS_BY_SECTOR = {
-    "Agriculture": ["soil_moisture", "temperature", "humidity", "water_use"],
-    "Energy": ["power", "consumption", "voltage", "frequency"]
-  };
-  var KIND_LABEL = {soil_moisture: "Soil moisture", temperature: "Temperature", humidity: "Humidity", water_use: "Water use",
-                    power: "Power produced", consumption: "Consumption", voltage: "Grid voltage", frequency: "Grid frequency"};
-  var KIND_SUM = {water_use: true, power: true, consumption: true};   // shown as a total; every other kind as an average
-  var KIND_DECIMALS = {frequency: 2, consumption: 0};
-  var DEFAULT_DECIMALS = 1;
-  var STATUS_PILL = {active: ["b-ok", "Active"], issue: ["b-warn", "Issue"], waiting: ["b-plain", "Starting"]};
+  // Overview colours are in the CSS (--agri, --energy, --water). Here: which colour a sector gets.
+  var SECTOR_CLASS = {"Agriculture": "agri", "Energy": "energy"};   // any other sector is grey
   var UNKNOWN_SIGNER = "Unknown signer";
-  var ADDRESS_SHOWN = 18;             // characters of a wallet address shown for an unknown signer
-  // Chart of readings per minute (inline SVG, drawn at its real pixel size).
-  var HIST_H = 300, HIST_PAD = {L: 46, R: 10, T: 12, B: 30};
-  var BAR_MAX = 24, BAR_FILL = 0.6, BAR_RADIUS = 4, SEG_GAP = 2;   // mark specs of the dataviz skill
-  var HIST_TICKS = 4, HIST_LABEL_EVERY_MIN = 5, MIN_CHART_W = 320;    // y axis: about 4 grid lines; a time label every 5 minutes
-  var HIST_LABEL_GAP = 8;             // px between an axis label and the plot / the bottom edge
-  var HIST_LABEL_DROP = 4;            // px: moves a y axis number down, so that it is centred on its grid line
-  var HIST_TIP_GAP = 8;               // px between a column and its tooltip
-  var INFO_ICON = "<svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 3.6a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4zm1.5 9.4h-3v-1.2h.9v-3.3h-.9V9h2.1v4.3h.9v1.2z\"/></svg>";
+  var MAX_STATUS_LINES = 3;           // the status line names at most this many sites with a problem
+  var MAX_ADVICE_LINES = 3;           // water advice lines shown at most
+  var LATEST_RECORDS = 5;             // newest batches in the small list
+  var METER_TICKS_PCT = [0, 25, 50, 75, 100];   // ticks under a progressive scale
+  var METER_DECIMALS = 0;             // kW on a meter are shown as whole numbers
+  var BAND_MARGIN = 1;                // a scale with a normal band shows this many band widths on each side of the band
+  var VOLTAGE_DECIMALS = 0, FREQUENCY_DECIMALS = 2;
+  // Columns of the agriculture table (shown when at least one site has a value): key in overview.agriculture.sites
+  var AGRI_COLUMNS = [
+    {key: "soil_moisture_pct", label: "Soil moisture", unit: "%", decimals: 1},
+    {key: "temperature_c", label: "Temperature", unit: "°C", decimals: 1},
+    {key: "humidity_pct", label: "Humidity", unit: "%", decimals: 1},
+    {key: "water_use_lpm", label: "Water use", unit: "l/min", decimals: 1}
+  ];
+  // Battery drawing (svg units): width, height, width of the plus pole, gap to the fill, longest fill
+  var BATTERY = {w: 76, h: 34, nub: 5, pad: 4, inner: 62};
+  var ICON_ATTR = "class=\"i\" viewBox=\"0 0 20 20\" aria-hidden=\"true\"";
+  var INFO_ICON = "<svg " + ICON_ATTR + "><path d=\"M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 3.6a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4zm1.5 9.4h-3v-1.2h.9v-3.3h-.9V9h2.1v4.3h.9v1.2z\"/></svg>";
+  var CHECK_ICON = "<svg " + ICON_ATTR + "><path d=\"M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm-1.2 12.2L5.4 10.3l1.2-1.2 2.2 2.2 4.6-4.6 1.2 1.2z\"/></svg>";
+  var DROP_ICON = "<svg " + ICON_ATTR + "><path d=\"M10 1.5C7.6 5 4.5 8.2 4.5 12a5.5 5.5 0 0 0 11 0C15.5 8.2 12.4 5 10 1.5z\"/></svg>";
+  var THERMOMETER_ICON = "<svg " + ICON_ATTR + "><path d=\"M8 3.5a2 2 0 1 1 4 0v7.2a4 4 0 1 1-4 0zM10 8v5.2a1.6 1.6 0 1 0 0 0z\" fill-rule=\"evenodd\"/></svg>";
 
   var selected = null;       // key of the selected sensor: "sensor|kind" (can be given in the address as #AGRI_001|temperature)
   try { if (location.hash.length > 1) selected = decodeURIComponent(location.hash.slice(1)); } catch (e) { selected = null; }
@@ -356,12 +494,11 @@
   }
   function kindName(k) { return k.replace("_", " "); }
 
-  // ------------------------------------------------------------------ header
+  // ------------------------------------------------------------------ numbers of the other views
+  // The silent limit and the final depth are named in the texts of the Sensors and Trust views.
   function renderTop(s) {
-    var ok = s.tip && !s.tip_error && s.kupo.ok;
-    $("conn").innerHTML = "<span class=\"dot " + (ok ? "ok" : "bad") + "\"></span>" +
-      (ok ? "Blockchain connected · block " + s.tip.block + (s.tip.age === undefined ? "" : " · last block " + dur(s.tip.age) + " ago") : "Blockchain not reachable");
     $("fd").textContent = s.final_depth; $("sa").textContent = s.silent_after;
+    renderChain(s);
   }
 
   // ------------------------------------------------------------------ sensors tab
@@ -489,15 +626,16 @@
 
   // ------------------------------------------------------------------ overview tab
   function num(n) { return Number(n).toLocaleString("en-US"); }
-  function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
-  // colour slot of a sector: sec-0 / sec-1 for the two fixed sectors, grey (sec-x) for any other
-  function sectorClass(name) {
-    var i = SECTOR_ORDER.indexOf(name);
-    return i >= 0 ? "sec-" + i : SECTOR_SLOT_OTHER;
+  function fixed(v, decimals) { return v.toLocaleString("en-US", {minimumFractionDigits: decimals, maximumFractionDigits: decimals}); }
+  function percentOf(value, from, to) { return Math.max(0, Math.min(100, (value - from) / (to - from) * 100)); }
+  // set the html of an element only when it changed: the page redraws every 2 s, and this keeps it from flickering
+  var shownHtml = {};
+  function setHtml(id, html) {
+    if (shownHtml[id] === html) return;
+    shownHtml[id] = html;
+    $(id).innerHTML = html;
   }
-  // fixed sectors first in their fixed order, then the rest by name
-  function sectorRank(name) { var i = SECTOR_ORDER.indexOf(name); return i >= 0 ? i : SECTOR_ORDER.length; }
-  function bySector(a, b) { return sectorRank(a) - sectorRank(b) || (a < b ? -1 : a > b ? 1 : 0); }
+  function sectorClass(name) { return SECTOR_CLASS[name] || "other"; }
 
   // Issues found by the page itself. Only used when the server is older and gives no "status" / "issues".
   function derivedIssues(g, mine, s) {
@@ -528,22 +666,47 @@
   function buildSites(s) {
     return s.gateways.filter(function (g) { return g.name || g.batches > 0; }).map(function (g) { return siteOf(g, s); });
   }
-  // The big line and the small line of a site: region + site name, or (old gateways.json) just the id.
-  function siteHeading(site) {
-    if (!site.known) return {big: UNKNOWN_SIGNER, sub: short(site.address, ADDRESS_SHOWN)};
-    if (site.region) return {big: site.region, sub: site.name || site.id};
-    return {big: site.id, sub: site.name || ""};
-  }
-  function siteLabel(site) { return site.name && site.region ? site.name + ", " + site.region : siteHeading(site).big; }
-
-  // information line: one calm line for each site with an issue (nothing at all when everything is fine)
-  function renderInfo(sites) {
-    $("ov-info").innerHTML = sites.filter(function (site) { return site.status === "issue"; }).map(function (site) {
-      return "<div class=\"info-line\" role=\"status\">" + INFO_ICON + "<span><b>" + esc(siteLabel(site)) + "</b>: " + esc(site.issues[0] || "needs a look") + "</span></div>";
-    }).join("");
+  // "Vineyard, Mendrisio", or just the gateway id when the site file has no names
+  function siteLabel(site) {
+    if (!site.known) return UNKNOWN_SIGNER;
+    return site.name && site.region ? site.name + ", " + site.region : site.id;
   }
 
-  // the four tiles on top
+  // ---- left column: chain status and the time of the data
+  function renderChain(s) {
+    var ok = s.tip && !s.tip_error && s.kupo.ok;
+    $("c-state").innerHTML = "<span class=\"dot " + (ok ? "ok" : "bad") + "\"></span>" + (ok ? "Connected" : "Not reachable");
+    $("c-block").textContent = ok ? "Block " + s.tip.block : "-";
+    $("c-age").textContent = ok && s.tip.age !== undefined ? "last block " + dur(s.tip.age) + " ago" : "";
+    $("c-clock").textContent = clock(s.server_time) + " UTC";
+  }
+
+  // ---- status line: one calm line when all is fine, otherwise one line for each site that has a problem
+  function renderStatus(s, sites) {
+    var named = sites.filter(function (site) { return site.known; });
+    var problems = sites.filter(function (site) { return site.status === "issue"; });
+    var live = s.sensors.filter(function (sensor) { return !sensor.silent; }).length;
+    var box = $("ov-status"), html;
+    if (problems.length) {
+      var lines = problems.slice(0, MAX_STATUS_LINES).map(function (site) {
+        var more = site.issues.length > 1 ? " (and " + (site.issues.length - 1) + " more)" : "";
+        return "<div><b>" + esc(siteLabel(site)) + "</b>: " + esc(site.issues[0] || "needs a look") + more + "</div>";
+      });
+      if (problems.length > MAX_STATUS_LINES) lines.push("<div>and " + (problems.length - MAX_STATUS_LINES) + " more sites need a look</div>");
+      box.className = "box status info";
+      html = INFO_ICON + "<div class=\"lines\">" + lines.join("") + "</div>";
+    } else {
+      var text = !named.length ? "No site has sent data yet." :
+        named.every(function (site) { return site.status === "waiting"; }) ? "Starting: waiting for the first readings from the sites." :
+        "<div><b>OK.</b> Everything works: " + named.length + " of " + named.length + " sites, " + live + " of " + s.sensors.length +
+          " sensors live, every reading reaches the blockchain.</div>";
+      box.className = "box status ok";
+      html = CHECK_ICON + "<div class=\"lines\">" + text + "</div>";
+    }
+    setHtml("ov-status", html);
+  }
+
+  // ---- the four tiles
   function tile(label, valueHtml, note) {
     return "<div class=\"box tile\"><div class=\"label\">" + esc(label) + "</div><div class=\"value\">" + valueHtml + "</div><div class=\"note\">" + esc(note) + "</div></div>";
   }
@@ -551,220 +714,159 @@
     var named = sites.filter(function (site) { return site.known; });
     var active = named.filter(function (site) { return site.status === "active"; }).length;
     var live = s.sensors.filter(function (sensor) { return !sensor.silent; }).length;
-    $("ov-tiles").innerHTML =
+    setHtml("ov-tiles",
       tile("Sites active", active + " <small>of " + named.length + "</small>", "sending data to the chain") +
       tile("Sensors live", live + " <small>of " + s.sensors.length + "</small>", "a new reading in the last " + s.silent_after + " s") +
       tile("Readings on the blockchain", num(s.counts.readings), "written into blocks") +
-      tile("Stored permanently", num(s.counts.final_readings), "final, " + s.final_depth + " blocks deep");
+      tile("Stored permanently", num(s.counts.final_readings), "final, " + s.final_depth + " blocks deep"));
   }
 
-  // one card per site: region, site name, sector, status, small facts
-  function siteCard(site) {
-    var heading = siteHeading(site), pill = STATUS_PILL[site.status] || STATUS_PILL.waiting;
-    var chip = site.sector ? "<span class=\"chip " + sectorClass(site.sector) + "\"><i></i>" + esc(site.sector) + "</span>" : "";
-    return "<div class=\"box site\"><div class=\"region\">" + esc(heading.big) + "</div>" + (heading.sub ? "<div class=\"sitename\">" + esc(heading.sub) + "</div>" : "") +
-      "<div class=\"tags\">" + chip + "<span class=\"pill " + pill[0] + "\"" + (site.issues.length ? " title=\"" + esc(site.issues[0]) + "\"" : "") + "><i></i>" + pill[1] + "</span></div>" +
-      "<dl><dt>Sensors</dt><dd>" + site.live + " of " + site.sensors + " live</dd>" +
-      "<dt>Last data</dt><dd>" + (site.age === null ? "none yet" : dur(site.age) + " ago") + "</dd>" +
-      "<dt>Readings stored</dt><dd>" + num(site.readings) + "</dd></dl></div>";
+  // ---- pieces of the sector panels
+  function panelHead(title, subtitle) { return "<div class=\"head\"><h2>" + esc(title) + "</h2><span>" + esc(subtitle) + "</span></div>"; }
+  // a progressive scale: the bar fills from 0 to the end of the scale; ticks under it at 0, 25, 50, 75 and 100 %
+  function meter(name, value, scaleEnd, unit) {
+    var known = value !== null && value !== undefined && scaleEnd;
+    var text = known ? "<b>" + fixed(value, METER_DECIMALS) + "</b> " + unit + " of " + fixed(scaleEnd, METER_DECIMALS) + " " + unit : "no data";
+    var ticks = METER_TICKS_PCT.map(function (pct, i) {
+      var edge = i === 0 ? " first" : i === METER_TICKS_PCT.length - 1 ? " end" : "";
+      return "<span class=\"" + edge.trim() + "\" style=\"left:" + pct + "%\">" + pct + " %</span>";
+    }).join("");
+    return "<div class=\"meter\"><div class=\"m-head\"><span class=\"m-name\">" + esc(name) + "</span><span class=\"m-val\">" + text + "</span></div>" +
+      "<div class=\"track\">" + (known ? "<i style=\"width:" + percentOf(value, 0, scaleEnd).toFixed(1) + "%\"></i>" : "") + "</div>" +
+      "<div class=\"ticks\">" + ticks + "</div></div>";
   }
-  function renderSites(sites) {
-    $("ov-sites").innerHTML = sites.map(siteCard).join("");
+  // a small scale with the normal band marked and a marker at the current value
+  function bandScale(name, value, normal, unit, decimals) {
+    var width = normal[1] - normal[0], from = normal[0] - width * BAND_MARGIN, to = normal[1] + width * BAND_MARGIN;
+    var inside = value !== null && value !== undefined && value >= normal[0] && value <= normal[1];
+    var state = value === null || value === undefined ? "" : inside ? "<span class=\"m-state\">" + CHECK_ICON + "normal</span>" :
+      "<span class=\"m-state out\">" + INFO_ICON + "outside the normal range</span>";
+    var left = percentOf(normal[0], from, to), right = percentOf(normal[1], from, to);
+    return "<div class=\"scale\"><div class=\"m-head\"><span class=\"m-name\">" + esc(name) + "</span>" + state +
+      "<span class=\"m-val\">" + (value === null || value === undefined ? "no data" : fixed(value, decimals) + " " + unit) + "</span></div>" +
+      "<div class=\"band\"><span class=\"norm\" style=\"left:" + left.toFixed(1) + "%;width:" + (right - left).toFixed(1) + "%\"></span>" +
+      (value === null || value === undefined ? "" : "<span class=\"mark\" style=\"left:" + percentOf(value, from, to).toFixed(1) + "%\"></span>") + "</div>" +
+      "<div class=\"ticks\"><span class=\"first\" style=\"left:0\">" + fixed(from, decimals) + "</span>" +
+      "<span style=\"left:" + ((left + right) / 2).toFixed(1) + "%\">normal " + fixed(normal[0], decimals) + " - " + fixed(normal[1], decimals) + "</span>" +
+      "<span class=\"end\" style=\"left:100%\">" + fixed(to, decimals) + "</span></div></div>";
   }
-
-  // sector panels: sensors grouped by the sector of their site (key "" = no sector)
-  function sensorGroups(s) {
-    var sectorOf = {}, groups = {};
-    s.gateways.forEach(function (g) { if (g.name) sectorOf[g.name] = g.sector || ""; });
-    s.sensors.forEach(function (sensor) { var sector = sectorOf[sensor.gateway] || ""; (groups[sector] = groups[sector] || []).push(sensor); });
-    var names = Object.keys(groups).filter(function (sector) { return sector !== ""; }).sort(bySector);
-    if (groups[""]) names.push("");
-    return names.map(function (sector) {
-      return {sector: sector, title: sector || (names.length > 1 ? NO_SECTOR_REST : NO_SECTOR_ALL), sensors: groups[sector]};
-    });
+  // one battery: an outline filled to the charge, the charge in %, the temperature with a small thermometer
+  function battery(b) {
+    var noCharge = b.charge_pct === null || b.charge_pct === undefined, noTemp = b.temperature_c === null || b.temperature_c === undefined;
+    var fillWidth = noCharge ? 0 : BATTERY.inner * percentOf(b.charge_pct, 0, 100) / 100;
+    var svg = "<svg class=\"bt\" viewBox=\"0 0 " + BATTERY.w + " " + BATTERY.h + "\" aria-hidden=\"true\">" +
+      "<rect class=\"out\" x=\"1\" y=\"1\" width=\"" + (BATTERY.w - BATTERY.nub - 2) + "\" height=\"" + (BATTERY.h - 2) + "\" rx=\"5\"/>" +
+      "<rect class=\"nub\" x=\"" + (BATTERY.w - BATTERY.nub - 1) + "\" y=\"" + (BATTERY.h / 2 - 7) + "\" width=\"" + BATTERY.nub + "\" height=\"14\" rx=\"2\"/>" +
+      "<rect class=\"fill\" x=\"" + BATTERY.pad + "\" y=\"" + BATTERY.pad + "\" width=\"" + fillWidth.toFixed(1) + "\" height=\"" + (BATTERY.h - 2 * BATTERY.pad) + "\" rx=\"3\"/></svg>";
+    var pct = noCharge || b.silent ? "<span class=\"b-pct\"><small>no data</small></span>" : "<span class=\"b-pct\">" + fixed(b.charge_pct, 0) + "<small> %</small></span>";
+    var temp = noTemp || b.silent ? "" : "<span class=\"b-temp\">" + THERMOMETER_ICON + fixed(b.temperature_c, 1) + " °C</span>";
+    return "<div class=\"batt" + (b.silent ? " silent" : "") + "\" title=\"" + esc(b.label) + "\">" + svg +
+      "<div><div class=\"b-name\">" + esc(b.name) + "</div>" + pct + "<div>" + temp + "</div></div></div>";
   }
-  // kinds of a panel: the fixed order of its sector first, then any other kind
-  function panelKinds(sector, list) {
-    var present = {}, preferred = KINDS_BY_SECTOR[sector] || [];
-    list.forEach(function (sensor) { present[sensor.kind] = true; });
-    var rest = Object.keys(present).filter(function (kind) { return preferred.indexOf(kind) < 0; }).sort();
-    return preferred.filter(function (kind) { return present[kind]; }).concat(rest);
+  // one bar for each soil sensor, 0 to 100 %, a dashed line at the dry limit; a dry bar is blue and has a drop
+  function soilRow(x, dryBelow) {
+    var cls = x.silent ? " silent" : x.dry ? " dry" : "";
+    var value = x.silent ? "no data" : (x.dry ? DROP_ICON : "") + fixed(x.value, 1) + " %";
+    return "<div class=\"soil-row" + cls + "\"><div class=\"s-head\"><span class=\"s-id\">" + esc(x.sensor) + "</span><span class=\"s-site\" title=\"" + esc(x.label) + "\">" + esc(x.label.split(",")[0]) +
+      "</span><span class=\"s-val\">" + value + "</span></div><div class=\"track\"><i style=\"width:" + percentOf(x.value, 0, 100).toFixed(1) + "%\"></i>" +
+      "<u style=\"left:" + percentOf(dryBelow, 0, 100) + "%\" title=\"dry below " + dryBelow + " %\"></u></div></div>";
   }
-  function fixed(v, decimals) { return v.toLocaleString("en-US", {minimumFractionDigits: decimals, maximumFractionDigits: decimals}); }
-  // headline value of one kind: total or average of the latest values of the sensors that are live
-  function metric(kind, list) {
-    var ofKind = list.filter(function (sensor) { return sensor.kind === kind; });
-    var live = ofKind.filter(function (sensor) { return !sensor.silent; });
-    var sum = live.reduce(function (total, sensor) { return total + sensor.latest; }, 0);
-    var isTotal = !!KIND_SUM[kind];
-    var decimals = KIND_DECIMALS.hasOwnProperty(kind) ? KIND_DECIMALS[kind] : DEFAULT_DECIMALS;
-    var value = live.length ? fixed(isTotal ? sum : sum / live.length, decimals) : "-";
-    var sensorsText = live.length === ofKind.length ? plural(ofKind.length, "sensor") : live.length + " of " + plural(ofKind.length, "sensor");
-    return "<div class=\"metric\"><div class=\"m-label\">" + esc(KIND_LABEL[kind] || kindName(kind)) + "</div>" +
-      "<div class=\"m-value\">" + value + (live.length ? " <small>" + esc(ofKind[0].unit) + "</small>" : "") + "</div>" +
-      "<div class=\"m-note\">" + (isTotal ? "total of " : "average of ") + sensorsText + "</div></div>";
+  // the water advice: one line for each plant that needs water, or one calm line when none does
+  function adviceLines(agri) {
+    if (!agri.soil.length) return "";
+    var lines = agri.advice.slice(0, MAX_ADVICE_LINES).map(function (a) { return "<div class=\"adv\">" + DROP_ICON + "<span>" + esc(a.text) + "</span></div>"; });
+    if (agri.advice.length > MAX_ADVICE_LINES) lines.push("<div class=\"adv\">" + DROP_ICON + "<span>and " + (agri.advice.length - MAX_ADVICE_LINES) + " more places need water</span></div>");
+    if (!lines.length) lines.push("<div class=\"adv fine\">" + CHECK_ICON + "<span>All plants have enough water</span></div>");
+    return "<div class=\"advice\">" + lines.join("") + "</div>";
   }
+  // table with one row for each agriculture site; only the columns that at least one site has
+  function agriSiteTable(sites) {
+    var columns = AGRI_COLUMNS.filter(function (c) { return sites.some(function (site) { return site[c.key] !== null && site[c.key] !== undefined; }); });
+    if (!columns.length) return "";
+    var head = "<tr><th>Site</th>" + columns.map(function (c) { return "<th class=\"num\">" + c.label + " <span class=\"unit\">" + c.unit + "</span></th>"; }).join("") + "</tr>";
+    var rows = sites.map(function (site) {
+      return "<tr><td>" + esc(site.label) + "</td>" + columns.map(function (c) {
+        var v = site[c.key];
+        return "<td class=\"num\">" + (v === null || v === undefined ? "<span class=\"muted\">-</span>" : "<b>" + fixed(v, c.decimals) + "</b>") + "</td>";
+      }).join("") + "</tr>";
+    }).join("");
+    return "<table class=\"mini\"><thead>" + head + "</thead><tbody>" + rows + "</tbody></table>";
+  }
+  function agriPanel(agri) {
+    var soil = agri.soil.length ? "<div><div class=\"blk-title\">Soil moisture of each sensor<span>dashed line: dry below " + fixed(agri.dry_below_pct, 0) + " %</span></div>" +
+      "<div class=\"soil\">" + agri.soil.map(function (x) { return soilRow(x, agri.dry_below_pct); }).join("") + "</div></div>" : "";
+    return "<div class=\"box panel agri\">" + panelHead("Agriculture", agri.sites.map(function (x) { return x.label; }).join(" · ")) +
+      agriSiteTable(agri.sites) + soil + adviceLines(agri) + "</div>";
+  }
+  function energyPanel(en) {
+    var parts = [panelHead("Energy", en.sites.map(function (x) { return x.label; }).join(" · "))];
+    if (en.capacity_kw) parts.push(meter("Solar generation", en.generation_kw, en.capacity_kw, "kW"));
+    if (en.batteries.length) parts.push("<div><div class=\"blk-title\">Batteries</div><div class=\"batts\">" + en.batteries.map(battery).join("") + "</div></div>");
+    if (en.load_scale_kw) parts.push(meter("Substation load", en.load_kw, en.load_scale_kw, "kW"));
+    var scales = [];
+    if (en.voltage_v !== null && en.voltage_v !== undefined) scales.push(bandScale("Grid voltage", en.voltage_v, en.voltage_normal, "V", VOLTAGE_DECIMALS));
+    if (en.frequency_hz !== null && en.frequency_hz !== undefined) scales.push(bandScale("Grid frequency", en.frequency_hz, en.frequency_normal, "Hz", FREQUENCY_DECIMALS));
+    if (scales.length) parts.push("<div class=\"pair\">" + scales.join("") + "</div>");
+    return "<div class=\"box panel energy\">" + parts.join("") + "</div>";
+  }
+  // The two sector panels. A sector without sites (the leader demo has no energy) gets no panel.
+  // An older server sends no "overview": the panels then say that they wait for data.
   function renderPanels(s) {
-    $("ov-panels").innerHTML = sensorGroups(s).map(function (g) {
-      return "<div class=\"box panel " + sectorClass(g.sector) + "\"><h2><i></i>" + esc(g.title) + "</h2><div class=\"metrics\">" +
-        panelKinds(g.sector, g.sensors).map(function (kind) { return metric(kind, g.sensors); }).join("") + "</div></div>";
-    }).join("");
+    var ov = s.overview, panels = [];
+    if (!ov) {
+      panels = [waitingPanel("Agriculture", "agri"), waitingPanel("Energy", "energy")];
+    } else {
+      if (ov.agriculture && ov.agriculture.sites.length) panels.push(agriPanel(ov.agriculture));
+      if (ov.energy && ov.energy.sites.length) panels.push(energyPanel(ov.energy));
+      if (!panels.length) panels.push(waitingPanel("Sensor values", "other"));
+    }
+    $("ov-panels").className = "panels" + (panels.length === 1 ? " one" : "");
+    setHtml("ov-panels", panels.join(""));
+  }
+  function waitingPanel(title, cls) { return "<div class=\"box panel waiting " + cls + "\">" + panelHead(title, "") + "<div class=\"wait\">Waiting for data</div></div>"; }
+
+  // ---- the sites table: one row for each gateway
+  function statusPill(site) {
+    if (site.status === "issue") return "<span class=\"pill b-info\" title=\"" + esc(site.issues[0] || "") + "\">" + INFO_ICON + "Issue</span>";
+    if (site.status === "active") return "<span class=\"pill b-ok\">" + CHECK_ICON + "OK</span>";
+    return "<span class=\"pill b-plain dot-grey\"><i></i>Starting</span>";
+  }
+  function renderSitesTable(sites) {
+    $("ov-sites-table").className = sites.some(function (site) { return site.sector; }) ? "" : "no-sector";   // no sector names (leader demo): no Sector column
+    setHtml("ov-sites", sites.map(function (site) {
+      var sector = site.sector ? "<span class=\"sw " + sectorClass(site.sector) + "\"></span>" + esc(site.sector) : "<span class=\"muted\">-</span>";
+      return "<tr><td>" + (site.sector ? "<span class=\"sw " + sectorClass(site.sector) + " hide-wide\" title=\"" + esc(site.sector) + "\"></span>" : "") + "<b>" + esc(siteLabel(site)) + "</b></td><td class=\"col-sector hide-narrow hide-mid\">" + sector + "</td>" +
+        "<td class=\"num\">" + site.live + " / " + site.sensors + "</td>" +
+        "<td class=\"num\">" + (site.age === null ? "none yet" : dur(site.age) + " ago") + "</td>" +
+        "<td class=\"num hide-narrow\">" + num(site.readings) + "</td><td>" + statusPill(site) + "</td></tr>";
+    }).join("") || "<tr><td colspan=\"6\" class=\"empty\">No sites yet.</td></tr>");
   }
 
-  // ---- chart: readings stored per minute, stacked by sector
-  var hist = {geom: null, hovering: false, asTable: false};
-  // one series per sector found in the rows (a server without by_sector gives one series "Readings").
-  // valueOfRow(row) = the number of readings of this series in that row (minute).
-  function historySeries(rows) {
-    var names = [], seen = {};
-    rows.forEach(function (row) {
-      Object.keys(row.by_sector || {}).forEach(function (sector) {
-        if (seen[sector]) return;
-        seen[sector] = true;
-        names.push(sector);
-      });
-    });
-    if (!names.length) return [{name: "Readings", cls: "sec-0", valueOfRow: function (row) { return row.readings || 0; }}];
-    return names.sort(bySector).map(function (sector) {
-      return {name: sector, cls: sectorClass(sector), valueOfRow: function (row) { return (row.by_sector || {})[sector] || 0; }};
-    });
+  // ---- the newest batches: time, site, number of readings, Pending (in a block) or Permanent (final)
+  function recordStatus(b) {
+    if (b.status === "final") return "<span class=\"pill b-ok\">" + CHECK_ICON + "Permanent</span>";
+    if (b.status === "rolled back") return "<span class=\"pill b-bad\">Rolled back</span>";
+    return "<span class=\"pill b-info\">Pending</span>";
   }
-  function rowTotal(series, row) { return series.reduce(function (total, s) { return total + s.valueOfRow(row); }, 0); }
-  // a round step for the y axis: 1, 2, 5, 10, 20, 50 ... readings
-  function niceStep(max) {
-    var raw = Math.max(max / HIST_TICKS, 1), mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), f = raw / mag;
-    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag;
+  function renderRecords(s, sites) {
+    var labels = {};
+    sites.forEach(function (site) { if (site.id) labels[site.id] = siteLabel(site); });
+    var newest = s.batches.slice().sort(function (a, b) { return (a.seen_age === null ? Infinity : a.seen_age) - (b.seen_age === null ? Infinity : b.seen_age); }).slice(0, LATEST_RECORDS);
+    setHtml("ov-records", newest.map(function (b) {
+      return "<tr class=\"link\" title=\"Open Details\"><td>" + (b.seen_age === null ? "-" : clock(s.server_time - b.seen_age)) + "</td><td>" + esc(labels[b.signer_name] || b.signer_name || UNKNOWN_SIGNER) +
+        "</td><td class=\"num hide-narrow hide-mid\">" + num(b.readings) + "</td><td>" + recordStatus(b) + "</td></tr>";
+    }).join("") || "<tr><td colspan=\"4\" class=\"empty\">No records yet.</td></tr>");
   }
-  // path of a bar segment with rounded top corners and a square bottom
-  function roundedTop(x, y, w, h, r) {
-    r = Math.min(r, h, w / 2);
-    return "M" + x + " " + (y + h) + "V" + (y + r) + "Q" + x + " " + y + " " + (x + r) + " " + y + "H" + (x + w - r) +
-      "Q" + (x + w) + " " + y + " " + (x + w) + " " + (y + r) + "V" + (y + h) + "Z";
-  }
-  function renderLegend(series) {
-    $("h-legend").innerHTML = series.length < 2 ? "" : series.map(function (item) {
-      return "<span class=\"" + item.cls + "\"><i></i>" + esc(item.name) + "</span>";
-    }).join("");
-  }
-  // y position (in svg pixels) of a value: 0 is the bottom of the plot, geom.top is the top
-  function histY(geom, value) { return geom.pad.T + geom.plotH - value / geom.top * geom.plotH; }
-  // the horizontal grid lines with the numbers of the y axis (the line of 0 is the axis)
-  function historyGrid(geom, step) {
-    var out = [], pad = geom.pad;
-    for (var value = 0; value <= geom.top; value += step) {
-      var y = histY(geom, value).toFixed(1);
-      out.push("<line class=\"" + (value === 0 ? "axis" : "grid") + "\" x1=\"" + pad.L + "\" x2=\"" + (geom.W - pad.R) + "\" y1=\"" + y + "\" y2=\"" + y + "\"/>");
-      out.push("<text x=\"" + (pad.L - HIST_LABEL_GAP) + "\" y=\"" + (Number(y) + HIST_LABEL_DROP) + "\" text-anchor=\"end\">" + num(value) + "</text>");
-    }
-    return out;
-  }
-  // the column of one minute: one segment per sector, stacked from the bottom; a time label under every 5th minute
-  function historyColumn(geom, row, index) {
-    var out = [], pad = geom.pad, stacked = 0;
-    var left = pad.L + index * geom.slot + (geom.slot - geom.barW) / 2;
-    var values = geom.series.map(function (s) { return s.valueOfRow(row); });
-    var topSegment = -1;                                     // the highest segment gets the rounded corners
-    values.forEach(function (v, k) { if (v > 0) topSegment = k; });
-    values.forEach(function (v, k) {
-      if (v <= 0) return;
-      var yTop = histY(geom, stacked + v), yBottom = histY(geom, stacked) - (stacked > 0 ? SEG_GAP : 0);
-      var height = Math.max(yBottom - yTop, 1);
-      stacked += v;
-      out.push(k === topSegment
-        ? "<path class=\"seg " + geom.series[k].cls + "\" d=\"" + roundedTop(left, yTop, geom.barW, height, BAR_RADIUS) + "\"/>"
-        : "<rect class=\"seg " + geom.series[k].cls + "\" x=\"" + left + "\" y=\"" + yTop + "\" width=\"" + geom.barW + "\" height=\"" + height + "\"/>");
-    });
-    if (new Date(row.t * 1000).getUTCMinutes() % HIST_LABEL_EVERY_MIN === 0)
-      out.push("<text x=\"" + (pad.L + (index + 0.5) * geom.slot).toFixed(1) + "\" y=\"" + (HIST_H - HIST_LABEL_GAP) + "\" text-anchor=\"middle\">" + clock(row.t).slice(0, 5) + "</text>");
-    return out;
-  }
-  // draw the stacked columns, the grid and the axis labels
-  function drawHistory(rows, series) {
-    var svg = $("hchart"), pad = HIST_PAD, width = Math.max(MIN_CHART_W, Math.round(svg.clientWidth));
-    var count = rows.length, slot = (width - pad.L - pad.R) / count;
-    var biggest = Math.max.apply(null, rows.map(function (r) { return rowTotal(series, r); }));
-    var step = niceStep(biggest);
-    var geom = {rows: rows, series: series, n: count, pad: pad, slot: slot, plotH: HIST_H - pad.T - pad.B, W: width,
-                barW: Math.min(BAR_MAX, slot * BAR_FILL), top: Math.max(Math.ceil(biggest / step), 1) * step};
-    svg.setAttribute("viewBox", "0 0 " + width + " " + HIST_H);
-    var out = historyGrid(geom, step);
-    out.push("<g id=\"hhov\"></g>");                        // the hover band is drawn here, behind the columns
-    rows.forEach(function (row, i) { out = out.concat(historyColumn(geom, row, i)); });
-    svg.innerHTML = out.join("");
-    hist.geom = geom;
-  }
-  // the same numbers as a table (the accessible twin of the chart; newest minute first)
-  function renderHistoryTable(rows, series) {
-    var box = $("htable"), keep = box.scrollTop;
-    var head = "<tr><th>Minute (UTC)</th>" + series.map(function (x) { return "<th class=\"num\">" + esc(x.name) + "</th>"; }).join("") + "<th class=\"num\">Total</th></tr>";
-    var body = rows.slice().reverse().map(function (r) {
-      return "<tr><td>" + clock(r.t).slice(0, 5) + "</td>" + series.map(function (x) { return "<td class=\"num\">" + num(x.valueOfRow(r)) + "</td>"; }).join("") +
-        "<td class=\"num\"><b>" + num(rowTotal(series, r)) + "</b></td></tr>";
-    }).join("");
-    box.innerHTML = "<table><thead>" + head + "</thead><tbody>" + body + "</tbody></table>";
-    box.scrollTop = keep;
-  }
-  function renderHistory(s) {
-    var history = s.history, rows = history && history.rows;
-    if (!rows || !rows.length) { $("ov-hist").hidden = true; hist.geom = null; return; }    // older server: no history
-    $("ov-hist").hidden = false;
-    var series = historySeries(rows);
-    $("h-title").textContent = "Readings stored on the blockchain per minute (last " + (history.minutes || rows.length) + " min)";
-    renderLegend(series);
-    if (hist.hovering) return;                  // do not redraw under the mouse
-    if (hist.asTable) renderHistoryTable(rows, series); else drawHistory(rows, series);
-  }
-  // the tooltip text of one minute: the total, then the value of every sector (top segment first)
-  function historyTipHtml(geom, row) {
-    return "<b>" + num(rowTotal(geom.series, row)) + "</b> readings<br><span class=\"muted\">minute of " + clock(row.t).slice(0, 5) + " UTC</span>" +
-      geom.series.slice().reverse().map(function (s) {
-        return "<div class=\"row " + s.cls + "\"><i></i><b>" + num(s.valueOfRow(row)) + "</b> " + esc(s.name) + "</div>";
-      }).join("");
-  }
-  // hover: a band marks the minute under the pointer, the tooltip lists the value of every sector
-  function hoverHistory(clientX) {
-    var geom = hist.geom;
-    if (!geom) return;
-    var rect = $("hchart").getBoundingClientRect();
-    var index = Math.max(0, Math.min(geom.n - 1, Math.floor((clientX - rect.left - geom.pad.L) / geom.slot)));
-    var bandLeft = geom.pad.L + index * geom.slot;
-    hist.hovering = true;
-    $("hhov").innerHTML = "<rect class=\"band\" x=\"" + bandLeft.toFixed(1) + "\" y=\"" + geom.pad.T + "\" width=\"" + geom.slot.toFixed(1) + "\" height=\"" + geom.plotH + "\"/>";
-    var tip = $("htip");
-    tip.innerHTML = historyTipHtml(geom, geom.rows[index]);
-    tip.style.display = "block";
-    // the tooltip sits right of the band; at the right edge of the box it moves to the left of it
-    var box = $("ov-hist").getBoundingClientRect(), bandMiddle = rect.left - box.left + bandLeft + geom.slot / 2;
-    var left = bandMiddle + geom.slot / 2 + HIST_TIP_GAP;
-    if (left + tip.offsetWidth > box.width) left = bandMiddle - geom.slot / 2 - HIST_TIP_GAP - tip.offsetWidth;
-    tip.style.left = Math.max(0, left) + "px";
-    tip.style.top = (rect.top - box.top + geom.pad.T) + "px";
-  }
-  function hoverHistoryEnd() {
-    hist.hovering = false;
-    $("htip").style.display = "none";
-    var band = $("hhov"); if (band) band.innerHTML = "";
-    if (last) render(last);
-  }
-  $("hchart").addEventListener("mousemove", function (e) { hoverHistory(e.clientX); });
-  $("hchart").addEventListener("mouseleave", hoverHistoryEnd);
-  $("hchart").addEventListener("touchmove", function (e) { if (e.touches.length) hoverHistory(e.touches[0].clientX); }, {passive: true});
-  $("hchart").addEventListener("touchend", hoverHistoryEnd);
-  $("h-toggle").addEventListener("click", function () {
-    hist.asTable = !hist.asTable;
-    $("ov-hist").className = "box hist" + (hist.asTable ? " table" : "");
-    $("h-toggle").textContent = hist.asTable ? "Show as chart" : "Show as table";
-    if (last) renderHistory(last);
-  });
 
   function renderOverview(s) {
     var sites = buildSites(s);
-    renderInfo(sites);
+    renderStatus(s, sites);
     renderTiles(s, sites);
-    renderSites(sites);
     renderPanels(s);
-    renderHistory(s);
+    renderSitesTable(sites);
+    renderRecords(s, sites);
   }
+  $("ov-records").addEventListener("click", function (e) { if (e.target.closest("tr.link")) showTab("details"); });
 
   // interactive line chart of one sensor (inline SVG, drawn at its real pixel size)
   var hovering = false, geom = null;
@@ -857,7 +959,6 @@
   window.addEventListener("resize", function () {
     if (!last) return;
     if (!hovering) renderChart(last);
-    if (!hist.hovering) renderHistory(last);
   });
 
   // ------------------------------------------------------------------ live demo phase (posted by demo.sh)
