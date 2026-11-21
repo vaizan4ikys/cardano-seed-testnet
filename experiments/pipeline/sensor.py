@@ -4,11 +4,13 @@
   python3 sensor.py --sensors 5 --interval 1 --duration 20 --port 9100
   python3 sensor.py --sensors 3 --interval 1 --duration 5 --stdout        (dry run: print, send nothing)
   python3 sensor.py --sensors 6 --prefix SOL --kinds power,power,voltage --port 9123      (a solar plant)
+  python3 sensor.py --sensors 4 --prefix BAT --kinds battery_charge,battery_temp --stdout   (2 batteries)
   python3 sensor.py --help                                                all options with their defaults
 
 Sensors are named AGRI_001, AGRI_002, ... (--prefix VIN gives VIN_001, ...) and take the kinds temperature,
 humidity, soil_moisture in turn (--kinds soil_moisture,power gives sensor i the kind kinds[i % 2]).
-Kinds: temperature, humidity, soil_moisture, water_use, power, voltage, consumption, frequency.
+Kinds: temperature, humidity, soil_moisture, water_use, power, voltage, consumption, frequency, battery_charge,
+battery_temp.
 Each value is a bounded random walk, with a few per cent out-of-range outliers (--outlier-pct).
 
 No reading is given up: the gateway answers every line once the reading is safe on its disk, and a reading stays
@@ -56,7 +58,8 @@ DEFAULT_KINDS = "temperature,humidity,soil_moisture"      # sensor i gets kind i
 RANGES = {"temperature": (10.0, 35.0, 100), "humidity": (30.0, 90.0, 10),
           "soil_moisture": (10.0, 60.0, 10), "water_use": (5.0, 25.0, 10),
           "power": (80.0, 120.0, 10), "voltage": (228.0, 232.0, 10),
-          "consumption": (800.0, 1200.0, 10), "frequency": (49.95, 50.05, 100)}
+          "consumption": (800.0, 1200.0, 10), "frequency": (49.95, 50.05, 100),
+          "battery_charge": (20.0, 95.0, 10), "battery_temp": (18.0, 32.0, 100)}
 STEP_FRACTION = 0.02    # standard deviation of one random-walk step, as a fraction of the normal range
 QUEUE_MAX = 100000      # default of --queue-max: readings kept while the gateway cannot be reached
                         # (10 sensors at 1 s: almost 3 hours)

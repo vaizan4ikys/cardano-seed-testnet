@@ -24,10 +24,11 @@ Reading = Dict[str, Any]      # one clean reading: sensor_id, seq, ts, kind, val
 
 LABEL = 1000            # metadata label of our batches
 VERSION = 1             # layout version, first field of the batch
-# kind name -> code stored on the chain. Codes 1-3 never change (old batches on the chain must decode the same);
+# kind name -> code stored on the chain. Codes 1-8 never change (old batches on the chain must decode the same);
 # new kinds only get new numbers. The unit and the scale of a kind are not stored: see reader.UNITS and sensor.RANGES.
 KINDS = {"temperature": 1, "humidity": 2, "soil_moisture": 3,
-         "water_use": 4, "power": 5, "voltage": 6, "consumption": 7, "frequency": 8}
+         "water_use": 4, "power": 5, "voltage": 6, "consumption": 7, "frequency": 8,
+         "battery_charge": 9, "battery_temp": 10}
 KIND_NAMES = {v: k for k, v in KINDS.items()}
 MAX_STR = 64            # Cardano limit for one text string in metadata
 MAX_TX = 16384          # protocol limit for a whole transaction

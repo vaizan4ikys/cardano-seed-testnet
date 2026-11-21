@@ -107,12 +107,14 @@ class TestLayout(unittest.TestCase):
             layout.parse_reading(reading(sensor_id="0xdead"))
 
     def test_new_kinds_keep_the_old_codes(self):
-        """Codes 1-3 must never change (old batches on the chain); the five new kinds are 4-8."""
+        """Codes 1-3 must never change (old batches on the chain); codes 4-8 and 9-10 are the later kinds."""
         self.assertEqual({k: layout.KINDS[k] for k in ("temperature", "humidity", "soil_moisture")},
                          {"temperature": 1, "humidity": 2, "soil_moisture": 3})
         self.assertEqual({k: layout.KINDS[k] for k in ("water_use", "power", "voltage", "consumption", "frequency")},
                          {"water_use": 4, "power": 5, "voltage": 6, "consumption": 7, "frequency": 8})
-        self.assertEqual(sorted(layout.KINDS.values()), list(range(1, 9)))
+        self.assertEqual({k: layout.KINDS[k] for k in ("battery_charge", "battery_temp")},
+                         {"battery_charge": 9, "battery_temp": 10})
+        self.assertEqual(sorted(layout.KINDS.values()), list(range(1, 11)))
 
     def test_old_batch_still_decodes(self):
         """A batch written before the new kinds (codes 1-3 only) decodes as it did."""
@@ -125,7 +127,7 @@ class TestLayout(unittest.TestCase):
                           ("AGRI_002", "humidity", 1760000012, 625), ("AGRI_003", "soil_moisture", 1760000001, 301)])
 
     def test_every_kind_round_trips_through_a_batch(self):
-        """All 8 kinds: simulator reading -> parse_reading -> batch -> JSON bytes -> reader.parse_our_batch."""
+        """All 10 kinds: simulator reading -> parse_reading -> batch -> JSON bytes -> reader.parse_our_batch."""
         rng = random.Random(11)
         rs = []
         for i, kind in enumerate(sensor.RANGES):
@@ -146,14 +148,35 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(set(reader.DEFAULT_LIMITS), kinds)
 
     def test_new_kinds_units_scales_and_limits(self):
-        """The table of the plan: unit, scale, out-of-range limits of the five new kinds."""
+        """The table of the plan: unit, scale, out-of-range limits of the kinds 4-10."""
         expected = {"water_use": ("L/min", 10, (0, 100)), "power": ("kW", 10, (0, 250)),
                     "voltage": ("V", 10, (207, 253)), "consumption": ("kW", 10, (0, 3000)),
-                    "frequency": ("Hz", 100, (49.8, 50.2))}
+                    "frequency": ("Hz", 100, (49.8, 50.2)),
+                    "battery_charge": ("%", 10, (0, 100)), "battery_temp": ("°C", 100, (-20, 60))}
         for kind, (unit, scale, limits) in expected.items():
             self.assertEqual(reader.UNITS[kind], unit, kind)
             self.assertEqual(sensor.RANGES[kind][2], scale, kind)
             self.assertEqual(reader.DEFAULT_LIMITS[kind], limits, kind)
+
+    def test_battery_kinds_round_trip_with_their_scales(self):
+        """A battery charge (scale 10) and a battery temperature (scale 100) survive batch -> JSON -> decode."""
+        rs = [reading("SOL_005", 1, 1760000000, kind="battery_charge", value=763, scale=10),
+              reading("SOL_006", 1, 1760000001, kind="battery_temp", value=2410, scale=100)]
+        obj = layout.build_batch("ENE-LUG-01", 4, [layout.parse_reading(r) for r in rs])
+        self.assertEqual([g[1] for g in obj["1000"][4]], [9, 10])
+        back = layout.decode_batch(json.loads(layout.dump(obj)))
+        self.assertEqual([(b["sensor"], b["kind"], b["value"], b["scale"]) for b in back],
+                         [("SOL_005", "battery_charge", 763, 10), ("SOL_006", "battery_temp", 2410, 100)])
+
+    def test_battery_simulator_stays_in_its_normal_range(self):
+        """Without outliers the simulated charge stays in 20-95 % and the temperature in 18-32 C."""
+        rng = random.Random(3)
+        for kind, lo, hi in (("battery_charge", 20.0, 95.0), ("battery_temp", 18.0, 32.0)):
+            sim = sensor.SimSensor("BAT_001", kind, rng, outlier_pct=0)
+            scale = sensor.RANGES[kind][2]
+            for i in range(300):
+                value = sim.reading(1760000000 + i)["value"] / float(scale)
+                self.assertTrue(lo <= value <= hi, (kind, value))
 
     def test_normal_ranges_lie_inside_the_limits(self):
         """No out-of-range value at --outlier-pct 0: the normal range of every kind is inside its limits."""

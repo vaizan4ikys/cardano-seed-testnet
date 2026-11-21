@@ -39,8 +39,8 @@ back through Kupo, and `page.html` shows it. The whole thing is started and show
 * `t0` = smallest unix timestamp (seconds) in the batch; the time of a reading is `t0 + dt` (integer seconds).
 * `sensor_id`: the full id, e.g. `AGRI_001` (an earlier 4-character short code made `AGRI_001` and `ATMO_001`
   the same, so it was dropped).
-* `kind_code`: one of the 8 kinds in the table below. The unit is implied by the kind, so it is not stored.
-  Codes 1-3 never change, so old batches on the chain decode as before; new kinds only get new numbers.
+* `kind_code`: one of the 10 kinds in the table below. The unit is implied by the kind, so it is not stored.
+  Codes 1-8 never change, so old batches on the chain decode as before; new kinds only get new numbers.
 * `value`: integer, may be negative. `scale`: the real value is `value / scale`.
 * `seq`: sequence number of the sensor (lets the web page see gaps and duplicates).
 * A sensor that reports two kinds gives two groups.
@@ -61,6 +61,8 @@ The file is written compact (`separators=(",",":")`), ASCII, no newline at the e
 | voltage | 6 | V | 10 | 228 - 232 | below 207 or above 253 |
 | consumption | 7 | kW | 10 | 800 - 1200 | below 0 or above 3000 |
 | frequency | 8 | Hz | 100 | 49.95 - 50.05 | below 49.8 or above 50.2 |
+| battery_charge | 9 | % | 10 | 20 - 95 | below 0 or above 100 |
+| battery_temp | 10 | °C | 100 | 18 - 32 | below -20 or above 60 |
 
 The codes are in `layout.KINDS`, the units and limits in `reader.UNITS` and `reader.DEFAULT_LIMITS`, the normal
 ranges and scales in `sensor.RANGES`. The page limits can be changed with `server.py --limits`.
@@ -83,7 +85,7 @@ python3 sensor.py --sensors 6 --prefix SOL --kinds power,power,voltage --port 91
   such a string into a byte string).
 * Integers only (JSON true/false and decimals are refused). Cardano allows -2^64 .. 2^64-1; the gateway is
   tighter: `seq` 0 .. 2^32-1, `ts` 0 .. 2^40-1, `value` -2^53 .. 2^53 (exact in JavaScript, for the web page),
-  `scale` 1 .. 10^6; `dt` is `ts - t0`, so never negative. The kind must be one of the 8 names below.
+  `scale` 1 .. 10^6; `dt` is `ts - t0`, so never negative. The kind must be one of the 10 names above.
 * A rejected reading never gets into a batch; the batch is checked only through this gate.
 
 ## Batch hash rule
@@ -324,3 +326,33 @@ All older fields are unchanged. New:
   time stamp of the reading, so a restart of the server gives the same picture. The sector is the sector of the
   batch's signer in the gateway file; a gateway without a sector counts as `Other`. All rows have the same sector keys
   (file order, `Other` last and only when it is needed).
+
+### The `overview` block of `/api/state`
+
+The Overview page reads its numbers from `overview`, so the page does not have to add anything up. It is made from the
+newest value of each sensor (with `--only-listed` only from the listed gateways). The sensors are grouped by **kind**, not
+by sector name, so it also works for the leader demo (gateways `GW01`, `GW02`, no site names): then `agriculture.sites`
+lists `GW01` and `GW02`, and `energy` has `"sites": []`, `"batteries": []` and `null` values.
+
+* `agriculture`: kinds soil_moisture, temperature, humidity, water_use.
+  * `sites`: one row per gateway with such a sensor: `gateway`, `label` ("Vineyard, Mendrisio"; the gateway id when the
+    file has no name), `sector`, and the averages `soil_moisture_pct`, `temperature_c`, `humidity_pct`, `water_use_lpm`
+    (`null` when the site has no live sensor of that kind).
+  * `soil`: one entry per soil sensor: `sensor`, `gateway`, `label`, `value`, `dry`, `silent`.
+  * `dry_below_pct`: 20.0. A sensor is `dry` when its newest value is below this and it is not silent.
+  * `advice`: one text per dry sensor, for example `Orchard, Magadino plain: the soil at ORC_003 is dry (14.2 %), the
+    trees need water` ("the vines" for a site named Vineyard, "the trees" for Orchard, else "the plants"). It is advice,
+    not an issue: it does not change the `status` of a gateway.
+* `energy`: kinds power, voltage, consumption, frequency, battery_charge, battery_temp.
+  * `sites`: gateways with such a sensor (`gateway`, `label`, `sector`).
+  * `generation_kw` = sum of the live power sensors, `capacity_kw` = 150 kW for each power sensor (3 sensors = 450 kW).
+  * `load_kw` = sum of the live consumption sensors, `load_scale_kw` = 1500 kW for each consumption sensor.
+  * `voltage_v`, `frequency_hz` = averages of the live sensors; `voltage_normal` and `frequency_normal` = the normal
+    range of the simulator, as `[low, high]`.
+  * `batteries`: on each gateway the battery_charge sensors (by id) are paired with the battery_temp sensors (by id),
+    first with first. They are named "Battery 1", "Battery 2", ... over all gateways in file order. Fields: `name`,
+    `gateway`, `label`, `charge_pct`, `temperature_c`, `charge_sensor`, `temp_sensor`, `silent`. A sensor without a
+    partner gives a battery where the value and the sensor id of the other one are `null`. `silent` is true when one of
+    the two sensors is silent (the last values are still given).
+* Averages and sums count only sensors that are not silent; a silent sensor stays in `soil` and `batteries`.
+  The constants (20 %, 150 kW, 1500 kW, the normal ranges) are at the top of `reader.py`.

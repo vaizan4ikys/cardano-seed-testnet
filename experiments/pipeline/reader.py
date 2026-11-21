@@ -11,7 +11,8 @@ What it does
                block). Depth = tip block - batch block + 1. Final at depth >= final_depth (default 60 = k).
                A batch that was already on the chain when the server started has no first-seen record: its depth is
                ESTIMATED from the slots and marked 'estimate'.
-  state()      everything the page shows, as plain data (lists, dicts, numbers, strings).
+  state()      everything the page shows, as plain data (lists, dicts, numbers, strings). Its "overview" block (see
+               build_overview) gives the Overview page its sums, averages, batteries and watering advice ready-made.
 
 Identity: the gateway id inside the metadata is only what the sender wrote. The real identity is the address of
 output #0 of the transaction (the change output at the gateway wallet). A table (gateways.json or sites.json: id ->
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import collections
 import datetime
+import itertools
 import json
 import math
 import subprocess
@@ -45,11 +47,13 @@ import layout
 
 RECEIPT_HEX = "52454345495054"          # "RECEIPT" as hex (asset name of the receipt token)
 UNITS = {"temperature": "°C", "humidity": "%", "soil_moisture": "%", "water_use": "L/min",
-         "power": "kW", "voltage": "V", "consumption": "kW", "frequency": "Hz"}
+         "power": "kW", "voltage": "V", "consumption": "kW", "frequency": "Hz",
+         "battery_charge": "%", "battery_temp": "°C"}
 # kind -> (lowest, highest) normal value; outside = "out of range" (server.py --limits changes them)
 DEFAULT_LIMITS = {"temperature": (-40.0, 60.0), "humidity": (0.0, 100.0), "soil_moisture": (0.0, 100.0),
                   "water_use": (0.0, 100.0), "power": (0.0, 250.0), "voltage": (207.0, 253.0),
-                  "consumption": (0.0, 3000.0), "frequency": (49.8, 50.2)}
+                  "consumption": (0.0, 3000.0), "frequency": (49.8, 50.2),
+                  "battery_charge": (0.0, 100.0), "battery_temp": (-20.0, 60.0)}
 SITE_FIELDS = ("name", "region", "sector")   # optional texts of a site in the site file (null in the old format)
 HISTORY_MINUTES = 30         # the state has one row per whole minute for this many minutes
 SECONDS_PER_MINUTE = 60      # the history is counted in whole minutes
@@ -63,6 +67,23 @@ DEFAULT_MAGIC = 42           # network magic of net 1
 DEFAULT_REGISTRY_DIR = "/tmp/p0n"   # folder in pool 1's container with admin.addr, policy.id, token.hex
 FALLBACK_BLOCKS_PER_SLOT = 0.2      # used for depth estimates while the tip has no usable ratio yet
 MIN_LOOP_SLEEP_S = 0.2       # run_loop never spins faster than this
+
+# The "overview" block of the state (see build_overview). Grouping is by kind, not by sector name.
+AGRICULTURE_KINDS = ("soil_moisture", "temperature", "humidity", "water_use")
+ENERGY_KINDS = ("power", "voltage", "consumption", "frequency", "battery_charge", "battery_temp")
+AGRICULTURE_FIELDS = (("soil_moisture", "soil_moisture_pct"), ("temperature", "temperature_c"),
+                      ("humidity", "humidity_pct"), ("water_use", "water_use_lpm"))   # kind -> field of a site row
+DRY_SOIL_PCT = 20.0          # a plant needs water when its soil moisture is below this (advice only, not an issue)
+PLANTS_OF_SITE = {"Vineyard": "the vines", "Orchard": "the trees"}   # site name -> plants named in the advice text
+OTHER_PLANTS = "the plants"  # used for every other site name
+POWER_CAPACITY_KW = 150.0    # installed solar capacity of ONE power sensor (3 sensors = 450 kW)
+LOAD_SCALE_KW = 1500.0       # end of the load scale for ONE consumption sensor (3 sensors = 4500 kW)
+# Normal ranges of the simulator (the same numbers as sensor.RANGES; the page draws them as a band on its scales).
+VOLTAGE_NORMAL = (228.0, 232.0)         # V
+FREQUENCY_NORMAL = (49.95, 50.05)       # Hz
+OVERVIEW_DECIMALS = 1        # averages and totals of the overview are rounded to this many decimals ...
+FREQUENCY_DECIMALS = 2       # ... except the frequency
+BATTERY_NAME = "Battery %d"  # batteries are numbered 1, 2, ... in gateway-file order
 
 
 def default_log(msg: str) -> None:
@@ -391,6 +412,149 @@ class Registry:
         return None if h is None else h in self.keys
 
 
+# ---------------------------------------------------------------- the overview block
+# Built from the sensor rows of the state (the latest value of each sensor). With only_listed the rows of other
+# gateways are not there, so they do not count here either. The functions have no state: rows in, plain data out.
+
+Row = Dict[str, Any]         # one sensor row of the state
+
+
+def _site_label(gw_id: str, site: Optional[Site]) -> str:
+    """"<site>, <region>" from the site file; just the site name when there is no region; the gateway id when there
+    is no site name."""
+    name = (site or {}).get("name")
+    if not name:
+        return gw_id
+    region = (site or {}).get("region")
+    return "%s, %s" % (name, region) if region else name
+
+
+def _average(values: List[float], decimals: int = OVERVIEW_DECIMALS) -> Optional[float]:
+    """Average rounded to `decimals`; None for an empty list."""
+    return round(sum(values) / len(values), decimals) if values else None
+
+
+def _one_decimal(value: float) -> float:
+    """A value rounded like the averages of the overview (a temperature has 2 decimals in its sensor row)."""
+    return round(value, OVERVIEW_DECIMALS)
+
+
+def _total(values: List[float], decimals: int = OVERVIEW_DECIMALS) -> Optional[float]:
+    """Sum rounded to `decimals`; None for an empty list."""
+    return round(sum(values), decimals) if values else None
+
+
+def _live(rows: List[Row], kind: str) -> List[float]:
+    """Latest values of the sensors of this kind that are not silent."""
+    return [r["latest"] for r in rows if r["kind"] == kind and not r["silent"]]
+
+
+def _count(rows: List[Row], kind: str) -> int:
+    """How many sensors of this kind there are (silent ones included)."""
+    return sum(1 for r in rows if r["kind"] == kind)
+
+
+def _of_kind(rows: List[Row], kind: str) -> List[Row]:
+    """The rows of this kind, sorted by sensor id."""
+    return sorted((r for r in rows if r["kind"] == kind), key=lambda r: r["sensor"])
+
+
+def _gateway_order(gateways: Dict[str, Site], rows: List[Row]) -> List[str]:
+    """Gateway ids that have sensor rows: the gateways of the site file first (file order), then the others by id."""
+    with_rows = {r["gateway"] for r in rows}
+    listed = [g for g in gateways if g in with_rows]
+    return listed + sorted(with_rows - set(listed))
+
+
+def _sites_with(kinds: Tuple[str, ...], order: List[str], by_gw: Dict[str, List[Row]],
+                gateways: Dict[str, Site]) -> List[Dict[str, Any]]:
+    """One entry (gateway, label, sector) per gateway that has a sensor of one of these kinds."""
+    return [{"gateway": gw, "label": _site_label(gw, gateways.get(gw)),
+             "sector": (gateways.get(gw) or {}).get("sector")}
+            for gw in order if any(r["kind"] in kinds for r in by_gw[gw])]
+
+
+def _plants(site: Optional[Site]) -> str:
+    """The plants named in the advice of this site: "the vines", "the trees" or "the plants"."""
+    return PLANTS_OF_SITE.get((site or {}).get("name") or "", OTHER_PLANTS)
+
+
+def _soil_rows(order: List[str], by_gw: Dict[str, List[Row]], gateways: Dict[str, Site]) -> List[Dict[str, Any]]:
+    """One entry per soil moisture sensor, gateways in `order`, sensors by id. A silent sensor keeps its last value
+    but is never "dry" (an old value gives no advice)."""
+    out = []
+    for gw in order:
+        label = _site_label(gw, gateways.get(gw))
+        for r in _of_kind(by_gw[gw], "soil_moisture"):
+            out.append({"sensor": r["sensor"], "gateway": gw, "label": label, "value": r["latest"],
+                        "dry": not r["silent"] and r["latest"] < DRY_SOIL_PCT, "silent": r["silent"]})
+    return out
+
+
+def _water_advice(soil: List[Dict[str, Any]], gateways: Dict[str, Site]) -> List[Dict[str, Any]]:
+    """One sentence for every dry soil sensor."""
+    return [{"gateway": s["gateway"], "sensor": s["sensor"],
+             "text": "%s: the soil at %s is dry (%.1f %%), %s need water"
+                     % (s["label"], s["sensor"], s["value"], _plants(gateways.get(s["gateway"])))}
+            for s in soil if s["dry"]]
+
+
+def _agriculture_block(order: List[str], by_gw: Dict[str, List[Row]], gateways: Dict[str, Site]) -> Dict[str, Any]:
+    """The agriculture part of the overview: values per site, soil moisture per sensor, advice."""
+    sites = _sites_with(AGRICULTURE_KINDS, order, by_gw, gateways)
+    for site in sites:
+        for kind, field in AGRICULTURE_FIELDS:
+            site[field] = _average(_live(by_gw[site["gateway"]], kind))
+    soil = _soil_rows(order, by_gw, gateways)
+    return {"sites": sites, "soil": soil, "dry_below_pct": DRY_SOIL_PCT, "advice": _water_advice(soil, gateways)}
+
+
+def _battery(number: int, gw: str, label: str, charge: Optional[Row], temp: Optional[Row]) -> Dict[str, Any]:
+    """One battery from its charge sensor and its temperature sensor (either may be None)."""
+    partners = [r for r in (charge, temp) if r]
+    return {"name": BATTERY_NAME % number, "gateway": gw, "label": label,
+            "charge_pct": _one_decimal(charge["latest"]) if charge else None,
+            "temperature_c": _one_decimal(temp["latest"]) if temp else None,
+            "charge_sensor": charge["sensor"] if charge else None, "temp_sensor": temp["sensor"] if temp else None,
+            "silent": any(r["silent"] for r in partners)}
+
+
+def _batteries(order: List[str], by_gw: Dict[str, List[Row]], gateways: Dict[str, Site]) -> List[Dict[str, Any]]:
+    """Per gateway the charge sensors (by id) are paired with the temperature sensors (by id): 1st with 1st, and so
+    on. A sensor without a partner gives a battery with the other value None. Numbered across all gateways."""
+    out: List[Dict[str, Any]] = []
+    for gw in order:
+        charge, temp = _of_kind(by_gw[gw], "battery_charge"), _of_kind(by_gw[gw], "battery_temp")
+        for c, t in itertools.zip_longest(charge, temp):
+            out.append(_battery(len(out) + 1, gw, _site_label(gw, gateways.get(gw)), c, t))
+    return out
+
+
+def _energy_block(rows: List[Row], order: List[str], by_gw: Dict[str, List[Row]],
+                  gateways: Dict[str, Site]) -> Dict[str, Any]:
+    """The energy part of the overview: totals over all energy sensors, voltage, frequency, batteries.
+    Capacity and load scale come from the NUMBER of sensors (silent ones too); values from the live ones."""
+    n_power, n_load = _count(rows, "power"), _count(rows, "consumption")
+    return {"sites": _sites_with(ENERGY_KINDS, order, by_gw, gateways),
+            "generation_kw": _total(_live(rows, "power")),
+            "capacity_kw": POWER_CAPACITY_KW * n_power if n_power else None,
+            "load_kw": _total(_live(rows, "consumption")),
+            "load_scale_kw": LOAD_SCALE_KW * n_load if n_load else None,
+            "voltage_v": _average(_live(rows, "voltage")), "voltage_normal": list(VOLTAGE_NORMAL),
+            "frequency_hz": _average(_live(rows, "frequency"), FREQUENCY_DECIMALS),
+            "frequency_normal": list(FREQUENCY_NORMAL),
+            "batteries": _batteries(order, by_gw, gateways)}
+
+
+def build_overview(rows: List[Row], gateways: Dict[str, Site]) -> Dict[str, Any]:
+    """The "overview" block of the state, from the sensor rows and the site table (id -> site, see normalize_gateways).
+    Averages are over the sensors that are not silent; totals are sums; a value is None when no such sensor is live."""
+    order = _gateway_order(gateways, rows)
+    by_gw = {gw: [r for r in rows if r["gateway"] == gw] for gw in order}
+    return {"agriculture": _agriculture_block(order, by_gw, gateways),
+            "energy": _energy_block(rows, order, by_gw, gateways)}
+
+
 # ---------------------------------------------------------------- the reader
 
 class Reader:
@@ -705,7 +869,8 @@ class Reader:
                     "limits": {k: list(v) for k, v in self.limits.items()},
                     "counts": counts, "registry": registry,
                     "gateways": gws, "batches": batches, "sensors": sensors,
-                    "only_listed": self.only_listed, "history": self._history(now)}
+                    "only_listed": self.only_listed, "history": self._history(now),
+                    "overview": build_overview(sensors, self.gateways)}
 
     def _sensor_rows(self, now: float, max_points: int) -> Tuple[List[Dict[str, Any]], Dict[str, List[Dict[str, Any]]]]:
         """All sensor rows, and the same rows grouped by the wallet address of their gateway: (rows, {address: rows})."""

@@ -13,6 +13,7 @@ from http.server import ThreadingHTTPServer
 
 import layout
 import reader
+import sensor
 import server
 
 ADDR_A = "addr_test1_gateway_a"
@@ -168,7 +169,7 @@ class ReaderTest(unittest.TestCase):
     def test_foreign_layout_skipped_counted_logged_once(self):
         old = {"1000": {"t": "2026-11-12T04:19:24Z", "temp": 2450, "scale": 100, "sensor": "AGRI_001"}}
         wrong_list = {"1000": [2, "GW01", 1, 5, []]}           # list, but another version
-        broken = {"1000": [1, "GW01", 1, 5, [["S", 9, 100, [[0, 1, 1]]]]]}   # unknown kind code
+        broken = {"1000": [1, "GW01", 1, 5, [["S", 11, 100, [[0, 1, 1]]]]]}  # unknown kind code (1-10 are used)
         self.kupo.add(100, "o1", old)
         self.kupo.add(101, "o2", wrong_list)
         self.kupo.add(102, "o3", broken)
@@ -846,6 +847,256 @@ class SiteStateTest(unittest.TestCase):
         rows = self.poll()["history"]["rows"]
         self.assertTrue(all(list(r["by_sector"]) == ["Agriculture", "Energy", "Other"] for r in rows))
         self.assertEqual(rows[0]["by_sector"], {"Agriculture": 1, "Energy": 0, "Other": 2})
+
+
+# ---------------------------------------------------------------- the "overview" block
+
+ADDR_C, ADDR_D = "addr_test1_gateway_c", "addr_test1_gateway_d"
+FOUR_SITES = {                                  # the four sites of the presentation dashboard (file order)
+    "AGR-MEN-01": {"address": ADDR_A, "name": "Vineyard", "region": "Mendrisio", "sector": "Agriculture"},
+    "AGR-MAG-01": {"address": ADDR_B, "name": "Orchard", "region": "Magadino plain", "sector": "Agriculture"},
+    "ENE-LUG-01": {"address": ADDR_C, "name": "Solar plant", "region": "Lugano", "sector": "Energy"},
+    "ENE-BEL-01": {"address": ADDR_D, "name": "Substation", "region": "Bellinzona", "sector": "Energy"}}
+VIN, ORC, LUG, BEL = "AGR-MEN-01", "AGR-MAG-01", "ENE-LUG-01", "ENE-BEL-01"
+
+
+def srow(sensor_id, kind, gateway, latest, silent=False):
+    """The parts of a sensor row of the state that the overview uses."""
+    return {"sensor": sensor_id, "kind": kind, "gateway": gateway, "latest": latest, "silent": silent}
+
+
+def overview_of(rows, sites=FOUR_SITES):
+    return reader.build_overview(rows, reader.normalize_gateways(sites))
+
+
+class OverviewAgricultureTest(unittest.TestCase):
+    def test_site_values_are_averages_of_the_live_sensors(self):
+        rows = [srow("VIN_001", "soil_moisture", VIN, 30.0), srow("VIN_004", "soil_moisture", VIN, 40.0),
+                srow("VIN_009", "soil_moisture", VIN, 10.0, silent=True),      # silent: not in the average
+                srow("VIN_002", "temperature", VIN, 21.3), srow("VIN_003", "humidity", VIN, 64.0),
+                srow("ORC_001", "soil_moisture", ORC, 18.9), srow("ORC_002", "water_use", ORC, 41.0)]
+        sites = overview_of(rows)["agriculture"]["sites"]
+        self.assertEqual(sites, [
+            {"gateway": VIN, "label": "Vineyard, Mendrisio", "sector": "Agriculture", "soil_moisture_pct": 35.0,
+             "temperature_c": 21.3, "humidity_pct": 64.0, "water_use_lpm": None},
+            {"gateway": ORC, "label": "Orchard, Magadino plain", "sector": "Agriculture", "soil_moisture_pct": 18.9,
+             "temperature_c": None, "humidity_pct": None, "water_use_lpm": 41.0}])
+
+    def test_soil_list_and_dry_rule(self):
+        rows = [srow("VIN_001", "soil_moisture", VIN, 20.0), srow("ORC_003", "soil_moisture", ORC, 14.2),
+                srow("ORC_001", "soil_moisture", ORC, 19.9), srow("ORC_002", "soil_moisture", ORC, 55.0)]
+        ag = overview_of(rows)["agriculture"]
+        self.assertEqual(ag["dry_below_pct"], 20.0)
+        self.assertEqual([(s["sensor"], s["dry"]) for s in ag["soil"]],
+                         [("VIN_001", False), ("ORC_001", True), ("ORC_002", False), ("ORC_003", True)])
+        self.assertEqual(ag["soil"][0], {"sensor": "VIN_001", "gateway": VIN, "label": "Vineyard, Mendrisio",
+                                         "value": 20.0, "dry": False, "silent": False})
+
+    def test_advice_names_the_right_plants(self):
+        sites = dict(FOUR_SITES, **{"AGR-NEW-01": {"address": "addr_x", "name": "Meadow", "region": "Faido",
+                                                   "sector": "Agriculture"}})
+        rows = [srow("VIN_001", "soil_moisture", VIN, 12.0), srow("ORC_003", "soil_moisture", ORC, 14.2),
+                srow("MEA_001", "soil_moisture", "AGR-NEW-01", 8.5)]
+        advice = overview_of(rows, sites)["agriculture"]["advice"]
+        self.assertEqual([a["text"] for a in advice], [
+            "Vineyard, Mendrisio: the soil at VIN_001 is dry (12.0 %), the vines need water",
+            "Orchard, Magadino plain: the soil at ORC_003 is dry (14.2 %), the trees need water",
+            "Meadow, Faido: the soil at MEA_001 is dry (8.5 %), the plants need water"])
+        self.assertEqual((advice[1]["gateway"], advice[1]["sensor"]), (ORC, "ORC_003"))
+
+    def test_no_dry_soil_no_advice(self):
+        ag = overview_of([srow("VIN_001", "soil_moisture", VIN, 34.2)])["agriculture"]
+        self.assertEqual(ag["advice"], [])
+
+    def test_a_silent_soil_sensor_keeps_its_value_but_gives_no_advice(self):
+        ag = overview_of([srow("ORC_003", "soil_moisture", ORC, 14.2, silent=True)])["agriculture"]
+        self.assertEqual((ag["soil"][0]["value"], ag["soil"][0]["silent"], ag["soil"][0]["dry"]), (14.2, True, False))
+        self.assertEqual(ag["advice"], [])
+        self.assertIsNone(ag["sites"][0]["soil_moisture_pct"])          # no live sensor: no average
+        self.assertEqual(ag["sites"][0]["gateway"], ORC)                # the site is still listed
+
+    def test_label_is_the_gateway_id_without_a_site_name(self):
+        ag = overview_of([srow("AGRI_003", "soil_moisture", "GW01", 12.0)], {"GW01": ADDR_A})["agriculture"]
+        self.assertEqual(ag["sites"][0]["label"], "GW01")
+        self.assertIsNone(ag["sites"][0]["sector"])
+        self.assertEqual(ag["advice"][0]["text"], "GW01: the soil at AGRI_003 is dry (12.0 %), the plants need water")
+
+    def test_a_site_without_a_region_is_labelled_with_its_name(self):
+        sites = {"X-01": {"address": ADDR_A, "name": "Greenhouse", "region": None, "sector": "Agriculture"}}
+        got = overview_of([srow("G_001", "humidity", "X-01", 50.0)], sites)["agriculture"]["sites"][0]
+        self.assertEqual(got["label"], "Greenhouse")
+
+    def test_sites_follow_the_file_order_then_the_unknown_gateways(self):
+        rows = [srow("ZZZ_001", "humidity", "ROGUE", 50.0), srow("ORC_001", "humidity", ORC, 50.0),
+                srow("VIN_001", "humidity", VIN, 50.0)]
+        self.assertEqual([s["gateway"] for s in overview_of(rows)["agriculture"]["sites"]], [VIN, ORC, "ROGUE"])
+
+
+class OverviewEnergyTest(unittest.TestCase):
+    @staticmethod
+    def solar_rows():
+        """The solar plant as the dashboard runs it: 3 power, 1 voltage, 2 batteries."""
+        return [srow("SOL_001", "power", LUG, 100.0), srow("SOL_002", "power", LUG, 110.5),
+                srow("SOL_003", "power", LUG, 101.9), srow("SOL_004", "voltage", LUG, 230.1),
+                srow("SOL_005", "battery_charge", LUG, 76.3), srow("SOL_006", "battery_temp", LUG, 24.1),
+                srow("SOL_007", "battery_charge", LUG, 58.0), srow("SOL_008", "battery_temp", LUG, 26.7)]
+
+    @staticmethod
+    def substation_rows():
+        return [srow("SUB_001", "consumption", BEL, 1000.0), srow("SUB_002", "frequency", BEL, 50.01),
+                srow("SUB_003", "consumption", BEL, 900.5), srow("SUB_004", "frequency", BEL, 49.99),
+                srow("SUB_005", "consumption", BEL, 1049.6), srow("SUB_006", "frequency", BEL, 50.02)]
+
+    def test_totals_and_capacity(self):
+        en = overview_of(self.solar_rows() + self.substation_rows())["energy"]
+        self.assertEqual((en["generation_kw"], en["capacity_kw"]), (312.4, 450.0))
+        self.assertEqual((en["load_kw"], en["load_scale_kw"]), (2950.1, 4500.0))
+        self.assertEqual(en["voltage_v"], 230.1)
+        self.assertEqual(en["frequency_hz"], 50.01)
+        self.assertEqual([(s["gateway"], s["label"], s["sector"]) for s in en["sites"]],
+                         [(LUG, "Solar plant, Lugano", "Energy"), (BEL, "Substation, Bellinzona", "Energy")])
+
+    def test_normal_ranges_are_the_simulator_ranges(self):
+        en = overview_of(self.solar_rows())["energy"]
+        self.assertEqual(en["voltage_normal"], list(sensor.RANGES["voltage"][:2]))
+        self.assertEqual(en["frequency_normal"], list(sensor.RANGES["frequency"][:2]))
+        self.assertEqual((reader.DRY_SOIL_PCT, reader.POWER_CAPACITY_KW, reader.LOAD_SCALE_KW), (20.0, 150.0, 1500.0))
+
+    def test_a_silent_power_sensor_leaves_the_sum_but_not_the_capacity(self):
+        rows = self.solar_rows()
+        rows[0] = srow("SOL_001", "power", LUG, 100.0, silent=True)
+        en = overview_of(rows)["energy"]
+        self.assertEqual((en["generation_kw"], en["capacity_kw"]), (212.4, 450.0))
+
+    def test_all_power_sensors_silent_gives_no_generation_value(self):
+        en = overview_of([srow("SOL_001", "power", LUG, 100.0, silent=True)])["energy"]
+        self.assertEqual((en["generation_kw"], en["capacity_kw"]), (None, 150.0))
+
+    def test_the_solar_plant_alone_has_no_load(self):
+        en = overview_of(self.solar_rows())["energy"]
+        self.assertEqual((en["load_kw"], en["load_scale_kw"], en["frequency_hz"]), (None, None, None))
+        self.assertEqual([s["gateway"] for s in en["sites"]], [LUG])
+
+    def test_batteries_are_paired_in_id_order(self):
+        rows = list(reversed(self.solar_rows()))                # the order of the rows must not matter
+        bats = overview_of(rows)["energy"]["batteries"]
+        self.assertEqual(bats, [
+            {"name": "Battery 1", "gateway": LUG, "label": "Solar plant, Lugano", "charge_pct": 76.3,
+             "temperature_c": 24.1, "charge_sensor": "SOL_005", "temp_sensor": "SOL_006", "silent": False},
+            {"name": "Battery 2", "gateway": LUG, "label": "Solar plant, Lugano", "charge_pct": 58.0,
+             "temperature_c": 26.7, "charge_sensor": "SOL_007", "temp_sensor": "SOL_008", "silent": False}])
+
+    def test_a_charge_sensor_without_a_temperature_partner(self):
+        rows = self.solar_rows()[:-1]                           # SOL_008 is missing
+        bats = overview_of(rows)["energy"]["batteries"]
+        self.assertEqual((bats[1]["charge_sensor"], bats[1]["charge_pct"]), ("SOL_007", 58.0))
+        self.assertEqual((bats[1]["temp_sensor"], bats[1]["temperature_c"], bats[1]["silent"]), (None, None, False))
+
+    def test_a_temperature_sensor_without_a_charge_partner(self):
+        bat = overview_of([srow("SOL_006", "battery_temp", LUG, 24.1)])["energy"]["batteries"][0]
+        self.assertEqual((bat["name"], bat["charge_sensor"], bat["charge_pct"]), ("Battery 1", None, None))
+        self.assertEqual((bat["temp_sensor"], bat["temperature_c"]), ("SOL_006", 24.1))
+
+    def test_a_silent_battery_keeps_its_last_values(self):
+        rows = self.solar_rows()
+        rows[5] = srow("SOL_006", "battery_temp", LUG, 24.1, silent=True)
+        bats = overview_of(rows)["energy"]["batteries"]
+        self.assertEqual((bats[0]["silent"], bats[0]["charge_pct"], bats[0]["temperature_c"]), (True, 76.3, 24.1))
+        self.assertFalse(bats[1]["silent"])
+
+    def test_batteries_are_numbered_across_gateways_in_file_order(self):
+        rows = [srow("BAT_001", "battery_charge", BEL, 50.0), srow("BAT_002", "battery_temp", BEL, 20.0)]
+        bats = overview_of(rows + self.solar_rows())["energy"]["batteries"]      # the substation comes first in the rows
+        self.assertEqual([(b["name"], b["gateway"]) for b in bats],
+                         [("Battery 1", LUG), ("Battery 2", LUG), ("Battery 3", BEL)])
+
+    def test_no_energy_sensors(self):
+        en = overview_of([srow("VIN_001", "soil_moisture", VIN, 30.0)])["energy"]
+        self.assertEqual(en["sites"], [])
+        self.assertEqual(en["batteries"], [])
+        for key in ("generation_kw", "capacity_kw", "load_kw", "load_scale_kw", "voltage_v", "frequency_hz"):
+            self.assertIsNone(en[key], key)
+
+
+class OverviewStateTest(unittest.TestCase):
+    """The block inside the state of a Reader (real batches, simulated Kupo and tip)."""
+
+    def setUp(self):
+        self.kupo, self.tip, self.clock = FakeKupo(), FakeTip(), FakeClock(NOW)
+
+    def make(self, gateways, **kw):
+        args = dict(gateways=gateways, silent_after=90, clock=self.clock, log=lambda m: None)
+        args.update(kw)
+        rd = reader.Reader(self.kupo, self.tip, **args)
+        self.assertTrue(rd.poll_tip())
+        self.assertTrue(rd.poll_once())
+        return rd
+
+    @staticmethod
+    def batch(gw, t0, readings, no=1):
+        """readings: (sensor, kind, raw value); the scale of the kind is taken from sensor.RANGES."""
+        groups = [[sid, layout.KINDS[kind], sensor.RANGES[kind][2], [[0, value, no]]] for sid, kind, value in readings]
+        return make_obj(gw, no, t0, groups)
+
+    def test_the_dashboard_sites_end_to_end(self):
+        self.kupo.add(4990, "t1", self.batch(VIN, 1760000100, [("VIN_001", "soil_moisture", 342),
+                                                               ("VIN_002", "temperature", 2130)]))
+        self.kupo.add(4991, "t2", self.batch(ORC, 1760000100, [("ORC_003", "soil_moisture", 142)]), owner=ADDR_B)
+        self.kupo.add(4992, "t3", self.batch(LUG, 1760000100, [
+            ("SOL_001", "power", 1000), ("SOL_004", "voltage", 2301), ("SOL_005", "battery_charge", 763),
+            ("SOL_006", "battery_temp", 2410)]), owner=ADDR_C)
+        state = self.make(FOUR_SITES).state()
+        json.dumps(state)                                           # plain data
+        ov = state["overview"]
+        self.assertEqual([s["gateway"] for s in ov["agriculture"]["sites"]], [VIN, ORC])
+        self.assertEqual(ov["agriculture"]["sites"][0]["temperature_c"], 21.3)
+        self.assertEqual(ov["agriculture"]["advice"][0]["sensor"], "ORC_003")
+        self.assertEqual(ov["energy"]["generation_kw"], 100.0)
+        self.assertEqual(ov["energy"]["batteries"][0]["charge_pct"], 76.3)
+        self.assertEqual(ov["energy"]["batteries"][0]["temperature_c"], 24.1)
+        self.assertEqual([s["gateway"] for s in ov["energy"]["sites"]], [LUG])
+
+    def test_silent_sensor_after_a_gap(self):
+        self.kupo.add(4990, "t1", self.batch(ORC, 1760000100, [("ORC_003", "soil_moisture", 142)]), owner=ADDR_B)
+        rd = self.make(FOUR_SITES)
+        self.clock.t += 95
+        soil = rd.state()["overview"]["agriculture"]["soil"][0]
+        self.assertEqual((soil["silent"], soil["dry"], soil["value"]), (True, False, 14.2))
+
+    def test_the_leader_demo_has_a_sensible_block(self):
+        """Old gateway file (GW01, GW02, no site names), AGRI_* sensors: agriculture by gateway id, energy empty."""
+        self.kupo.add(4990, "t1", self.batch("GW01", 1760000100, [
+            ("AGRI_001", "temperature", 2450), ("AGRI_002", "humidity", 625), ("AGRI_003", "soil_moisture", 301)]))
+        self.kupo.add(4991, "t2", self.batch("GW02", 1760000100, [("AGRI_001", "soil_moisture", 150)]), owner=ADDR_B)
+        ov = self.make(GATEWAYS).state()["overview"]
+        ag = ov["agriculture"]
+        self.assertEqual([(s["gateway"], s["label"], s["sector"]) for s in ag["sites"]],
+                         [("GW01", "GW01", None), ("GW02", "GW02", None)])
+        first = ag["sites"][0]
+        self.assertEqual((first["temperature_c"], first["humidity_pct"], first["soil_moisture_pct"]),
+                         (24.5, 62.5, 30.1))
+        self.assertEqual([a["text"] for a in ag["advice"]],
+                         ["GW02: the soil at AGRI_001 is dry (15.0 %), the plants need water"])
+        en = ov["energy"]
+        self.assertEqual((en["sites"], en["batteries"], en["generation_kw"]), ([], [], None))
+
+    def test_only_listed_ignores_the_sensors_of_strangers(self):
+        self.kupo.add(4990, "t1", self.batch(VIN, 1760000100, [("VIN_001", "soil_moisture", 342)]))
+        self.kupo.add(4992, "tx", self.batch("ROGUE", 1760000100, [("ZZZ_001", "soil_moisture", 50),
+                                                                   ("ZZZ_002", "power", 9999)]), owner=ADDR_X)
+        everything = self.make(FOUR_SITES).state()["overview"]
+        self.assertEqual([s["gateway"] for s in everything["agriculture"]["sites"]], [VIN, "ROGUE"])
+        self.assertEqual(everything["energy"]["generation_kw"], 999.9)
+        listed = self.make(FOUR_SITES, only_listed=True).state()["overview"]
+        self.assertEqual([s["gateway"] for s in listed["agriculture"]["sites"]], [VIN])
+        self.assertEqual([s["sensor"] for s in listed["agriculture"]["soil"]], ["VIN_001"])
+        self.assertEqual(listed["agriculture"]["advice"], [])
+        self.assertEqual((listed["energy"]["sites"], listed["energy"]["generation_kw"]), ([], None))
+
+    def test_an_empty_chain_gives_an_empty_block(self):
+        ag = self.make(FOUR_SITES).state()["overview"]["agriculture"]
+        self.assertEqual((ag["sites"], ag["soil"], ag["advice"]), ([], [], []))
+        self.assertEqual(self.make(FOUR_SITES).state()["overview"]["energy"]["sites"], [])
 
 
 if __name__ == "__main__":
