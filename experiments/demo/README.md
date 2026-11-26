@@ -24,6 +24,7 @@ The demo proves four things:
 | `demo.sh` | the demo: `--prepare` before the talk, `--show` in the talk (4 live steps), `--step 6` after; without option the whole rehearsal (steps 0 to 6) |
 | `fresh.sh` | from nothing to a ready demo: new chain, contract, registry, gateway wallets. Tested end to end on 13 November 2026 |
 | `remote.sh` | helper that starts/stops the demo processes, keeps a pid file, counts log lines |
+| `dashboard.sh` | one command on the Mac for the presentation dashboard: `start`, `stop`, `status` (see [Presentation dashboard](#presentation-dashboard)) |
 | `sites.sh` | the presentation dashboard: `setup`, `start`, `stop`, `status` for 4 named sites with 6 live sensors each (see [Presentation dashboard](#presentation-dashboard)) |
 | `in-container/p1-list.sh` | shows who is on the registry list (runs inside the pool-1 container) |
 | `in-container/p1-fund.sh` | funds the wallets of gateway A and B once (used by `fresh.sh`) |
@@ -82,6 +83,33 @@ Everything in the guide below is the same in both modes; only where the logs and
 
 ## Presentation dashboard
 
+### From the Mac: one command
+
+In the repository folder on the Mac:
+
+```
+./experiments/demo/dashboard.sh            # start (the same as: dashboard.sh start)
+./experiments/demo/dashboard.sh stop       # stop the sites, close the tunnel, let the Mac sleep again
+./experiments/demo/dashboard.sh status     # is the Mac kept awake, does the VM answer, chain, sites, page
+```
+
+`start` does this, in this order (running it a second time is harmless):
+
+1. Keeps the Mac awake (`caffeinate`) until `stop`. It warns when the Mac runs on battery: plug in the charger and keep the lid open.
+2. Starts the VM `seedvm` (no window) when it does not answer.
+3. Copies the code (the files git tracks) to the VM. Nothing is deleted there; results folders and `gateways.json` are left alone.
+4. Uses the running chain. Only when there is no chain, it stands still or it has no registry, it says why and asks you to type `yes`:
+   a new chain **erases the old test records** (`--yes` does not ask). It then runs `fresh.sh`, which also sets the VM clock. This takes several minutes.
+5. Sets up and starts the four sites (`sites.sh`; skipped when they already run and are healthy), opens the ssh tunnel and the page in the browser.
+
+When something goes wrong, the line that starts with `STOP:` says what to do.
+After `stop` the chain and the VM keep running, but **the chain dies if the Mac sleeps for more than about 15 minutes** (the next `start` then asks to build a new one).
+The VM file is expected at `~/Virtual Machines.localized/fourth.vmwarevm/fourth.vmx` (another one: `VMX=/path/to/file.vmx ./experiments/demo/dashboard.sh`).
+
+Not run against the real VM yet (26 November 2026): the command was only tried with stand-ins for ssh, rsync and VMware.
+
+### What it shows
+
 This is a second way to show the system: a dashboard with four named sites (two in Agriculture, two in Energy), 26 live sensors (the solar plant has 8, with two batteries),
 all running until somebody stops them. It uses the same chain, contract and Kupo as the leader demo, but its own wallets (C, D, E, F)
 and its own folder for logs (`/tmp/sites-logs`). **It does not run at the same time as `demo.sh`**: each of them refuses to start while the other one runs.
@@ -95,7 +123,7 @@ and its own folder for logs (`/tmp/sites-logs`). **It does not run at the same t
 
 The id is what goes on the chain. The name, region and sector are only in the site file `experiments/pipeline/sites.json` (the page reads it; git does not track it).
 
-All commands are typed in `~/cardano-seed-testnet` on the VM (local mode). From the Mac, `./experiments/demo/sites.sh` drives `seedvm` over ssh like `demo.sh` does.
+The steps below are what `dashboard.sh` does, one by one. All commands are typed in `~/cardano-seed-testnet` on the VM (local mode). From the Mac, `./experiments/demo/sites.sh` drives `seedvm` over ssh like `demo.sh` does.
 `--dry-run` after any command prints the commands that would run and changes nothing.
 Tested on 20 November 2026 on the VM in local mode (setup, start, status, stop, and the leader demo next to it). The Mac mode is not tested yet.
 
@@ -109,7 +137,7 @@ Tested on 20 November 2026 on the VM in local mode (setup, start, status, stop, 
    It ends with `READY` and the address of the page. Everything keeps running. Start it 5+ minutes before the talk: batches become "final" about 5 minutes after they were written.
 3. **Open the page**: <http://127.0.0.1:8088> inside the VM. From your PC or Mac open an ssh tunnel in a second terminal window (the same as for the leader demo):
    `ssh -L 8088:127.0.0.1:8088 <user>@<vm-address>` (VirtualBox: `ssh -p 2222 -L 8088:127.0.0.1:8088 <user>@127.0.0.1`).
-   In Mac mode `sites.sh start` opens the tunnel itself.
+   In Mac mode `sites.sh start` opens the tunnel itself (`sites.sh tunnel` opens it again, `sites.sh tunnel-stop` closes it).
 4. **Look**: `./experiments/demo/sites.sh status` shows the processes, the chain tip, the last batch of each site and the state of each site on the page.
 5. **Stop**: `./experiments/demo/sites.sh stop`. The sensors stop first, then the gateways (they send their last batch), then the page server. This takes up to a minute.
 

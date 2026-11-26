@@ -11,6 +11,9 @@
 #                        running; prints the address of the page and the ssh tunnel command
 #   ./sites.sh stop      sensors first (waits for them), then the gateways, then the page server
 #   ./sites.sh status    processes, chain tip, last batch of each site, state of the sites on the page
+#   ./sites.sh tunnel        Mac mode: open the ssh tunnel to the page, if it is not open (start does this itself)
+#   ./sites.sh tunnel-stop   Mac mode: close that tunnel
+# On the Mac, ./dashboard.sh does all of it in one command (keep awake, VM, code, chain, sites, tunnel, browser).
 #   --dry-run            (with any of them) print the commands that would run on the chain host and change nothing
 #
 # The four sites (the id goes on the chain; name, region and sector are only in sites.json):
@@ -34,7 +37,8 @@
 # Needs: pipeline/sensor.py --prefix / --kinds, pipeline/server.py --only-listed (the page code of the same branch).
 #
 # TESTED on 20 November 2026 on the VM, local mode, on a real chain: setup, start, status, stop, and the rehearsal of
-# the leader demo (demo.sh) next to it, all steps PASS. NOT tested yet: the Mac -> VM mode (only --dry-run was run).
+# the leader demo (demo.sh) next to it, all steps PASS. NOT tested yet: the Mac -> VM mode (only --dry-run and, for
+# tunnel / tunnel-stop, a run with a fake ssh).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/experiments/demo
@@ -86,7 +90,7 @@ STARTED=0                            # 1 while start has begun to start processe
 usage() { sed -n '2,/^set -u$/p' "$0" | sed '$d'; }
 for arg in "$@"; do
   case "$arg" in
-    setup|start|stop|status) SUB=$arg;;
+    setup|start|stop|status|tunnel|tunnel-stop) SUB=$arg;;
     --dry-run) DRY=1;;
     -h|--help) usage; exit 0;;
     *) echo "unknown argument $arg (try --help)"; exit 1;;
@@ -131,15 +135,17 @@ sites() { printf '%s\n' "$SITE_TABLE"; }
 total_sensors() { sites | awk -F'|' '{ n += $8 } END { print n }'; }
 
 # sync_files: Mac mode: copy the pipeline, demo and contract script folders to the chain host. Local mode: nothing.
-# sites.json is never overwritten by this copy (setup writes it and copies it on its own).
+# sites.json is never overwritten by this copy (setup writes it and copies it on its own), and gateways.json belongs to
+# the running chain (fresh.sh writes it and copies it).
 sync_files() {
   [ $LOCAL = 1 ] && return 0
   if [ $DRY = 1 ]; then
-    say "  WOULD rsync experiments/pipeline/ (without sites.json), experiments/demo/ and" \
+    say "  WOULD rsync experiments/pipeline/ (without sites.json, gateways.json), experiments/demo/ and" \
         "experiments/contract/in-container/ to $CHAIN_HOST:$REPO/experiments/"
     return 0
   fi
-  push "$ROOT/experiments/pipeline/" "$VPIPE/" --exclude __pycache__ --exclude 'outbox*' --exclude sites.json
+  push "$ROOT/experiments/pipeline/" "$VPIPE/" --exclude __pycache__ --exclude 'outbox*' --exclude sites.json \
+    --exclude gateways.json
   push "$ROOT/experiments/demo/" $REPO/experiments/demo/
   push "$ROOT/experiments/contract/in-container/" $REPO/experiments/contract/in-container/
 }
@@ -183,21 +189,27 @@ local_checks() {
 }
 
 # Mac mode: the page is on the chain host, so the Mac opens an ssh tunnel to it. Local mode needs none.
+# tunnel_running: is the process of the pid file still our tunnel? (after a restart the number may belong to another one)
+tunnel_running() {
+  [ -f $TUNNEL_PID ] && ps -p "$(cat $TUNNEL_PID)" -o command= 2>/dev/null | grep -q -- "-L $PORT:127.0.0.1:$PORT"
+}
 start_tunnel() {
   [ $LOCAL = 1 ] && return 0
   if [ $DRY = 1 ]; then
     say "  WOULD (on the Mac): ssh -N -L $PORT:127.0.0.1:$PORT $CHAIN_HOST   (in the background, pid in $TUNNEL_PID)"
     return 0
   fi
-  if [ -f $TUNNEL_PID ] && kill -0 "$(cat $TUNNEL_PID)" 2>/dev/null; then return 0; fi
-  ssh -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
+  tunnel_running && return 0
+  # nohup: the tunnel stays when the terminal window is closed
+  nohup ssh -o BatchMode=yes -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
       -N -L $PORT:127.0.0.1:$PORT $CHAIN_HOST < /dev/null > $TUNNEL_LOG 2>&1 &
   echo $! > $TUNNEL_PID
 }
 stop_tunnel() {
   [ $LOCAL = 1 ] && return 0
   if [ $DRY = 1 ]; then say "  WOULD (on the Mac): kill the ssh tunnel of $TUNNEL_PID"; return 0; fi
-  [ -f $TUNNEL_PID ] && { kill "$(cat $TUNNEL_PID)" 2>/dev/null; rm -f $TUNNEL_PID; }
+  tunnel_running && kill "$(cat $TUNNEL_PID)" 2>/dev/null
+  rm -f $TUNNEL_PID
   return 0
 }
 close_master() { [ $LOCAL = 1 ] || [ $DRY = 1 ] || ssh $SSHO -O exit $CHAIN_HOST > /dev/null 2>&1; return 0; }
@@ -580,4 +592,6 @@ case $SUB in
   start) cmd_start;;
   stop) cmd_stop;;
   status) cmd_status;;
+  tunnel) start_tunnel;;
+  tunnel-stop) stop_tunnel;;
 esac
