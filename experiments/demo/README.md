@@ -106,7 +106,9 @@ When something goes wrong, the line that starts with `STOP:` says what to do.
 After `stop` the chain and the VM keep running, but **the chain dies if the Mac sleeps for more than about 15 minutes** (the next `start` then asks to build a new one).
 The VM file is expected at `~/Virtual Machines.localized/fourth.vmwarevm/fourth.vmx` (another one: `VMX=/path/to/file.vmx ./experiments/demo/dashboard.sh`).
 
-Not run against the real VM yet (26 November 2026): the command was only tried with stand-ins for ssh, rsync and VMware.
+Tested on 26 November 2026 against `seedvm` on a chain that was already running: `start` (also a second time, and again after
+`stop`), `status` and `stop` worked, and the page showed 4 sites and 26 live sensors. Not tested on the real VM: starting a
+switched-off VM and building a new chain through this command (only tried with stand-ins).
 
 ### What it shows
 
@@ -125,7 +127,7 @@ The id is what goes on the chain. The name, region and sector are only in the si
 
 The steps below are what `dashboard.sh` does, one by one. All commands are typed in `~/cardano-seed-testnet` on the VM (local mode). From the Mac, `./experiments/demo/sites.sh` drives `seedvm` over ssh like `demo.sh` does.
 `--dry-run` after any command prints the commands that would run and changes nothing.
-Tested on 20 November 2026 on the VM in local mode (setup, start, status, stop, and the leader demo next to it). The Mac mode is not tested yet.
+Tested on 20 November 2026 on the VM in local mode (setup, start, status, stop, and the leader demo next to it), and on 26 November 2026 from the Mac (setup, start, stop, tunnel, through `dashboard.sh`).
 
 1. **Set up, once per chain** (safe to repeat): `./experiments/demo/sites.sh setup`.
    It makes and funds the wallets C to F (one transaction: 20 ADA to pay with and 5 ADA of collateral each; collateral is a deposit that the chain

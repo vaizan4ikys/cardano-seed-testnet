@@ -14,7 +14,10 @@
 # Settings (environment): VMX and VMRUN (the virtual machine and VMware's tool), CHAIN_HOST (ssh name of the VM, default
 # seedvm), PORT (page port, default 8088).
 #
-# TRIED on 26 November 2026 only with stand-ins for ssh, rsync and VMware. NOT run against the real VM yet.
+# TESTED on 26 November 2026 from the Mac against seedvm, on a chain that was already running: start (three times,
+# also after a stop), status and stop worked; 4 sites and 26 live sensors on the page.
+# NOT run on the real VM: starting the VM (it was already on) and building a new chain through this command (that path
+# and the failure messages were only tried with stand-ins for ssh, rsync and VMware).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/experiments/demo

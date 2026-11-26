@@ -37,8 +37,8 @@
 # Needs: pipeline/sensor.py --prefix / --kinds, pipeline/server.py --only-listed (the page code of the same branch).
 #
 # TESTED on 20 November 2026 on the VM, local mode, on a real chain: setup, start, status, stop, and the rehearsal of
-# the leader demo (demo.sh) next to it, all steps PASS. NOT tested yet: the Mac -> VM mode (only --dry-run and, for
-# tunnel / tunnel-stop, a run with a fake ssh).
+# the leader demo (demo.sh) next to it, all steps PASS. Mac -> VM mode (seedvm), 26 November 2026, called by
+# dashboard.sh: setup, start, stop and the tunnel worked ("status" of this script was not run from the Mac).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/experiments/demo
