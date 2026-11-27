@@ -4,11 +4,16 @@
   reader thread   asks Kupo for new batches every --poll seconds (reader.py)
   tip thread      asks the node for its tip every --tip-interval seconds (docker exec cardano-cli)
   HTTP server     GET /  the page, GET /api/state  the data as JSON, GET /health  a short status,
+                  GET /api/history?range=300|1800|all&sensor=ID|KIND (sensor= 1 to 6 times)  graphs and statistics
+                  of sensors (sensor_stats.py),
+                  GET /api/check?txid=...  one record twice, both read now: the gateway's copy on this machine and
+                  the blockchain (record_check.py),
                   POST /api/demo  the demo script tells the page which step of the live demo is running
 
 Runs on the chain VM (seedvm). Reads: page.html, gateways.json or sites.json (gateway id -> wallet address, and for a
 site its name, region and sector; --gateways-file), Kupo over HTTP, the node
-tip through `docker exec`. Writes nothing. Environment: KUPO_URL = default of --kupo.
+tip through `docker exec`, and for /api/check the batch files in the folders of --copy-dir. Writes nothing.
+Environment: KUPO_URL = default of --kupo.
 
   python3 server.py                          # on seedvm: Kupo at http://10.150.0.71:1442, page on 127.0.0.1:8080
   python3 server.py --port 8088 --kupo http://<pool-1 container ip>:1442
@@ -25,10 +30,13 @@ import os
 import signal
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Type
+from typing import Any, Dict, List, Sequence, Type
 
 import reader
+import record_check
+import sensor_stats
 
 HERE = os.path.dirname(os.path.abspath(__file__))     # page.html and gateways.json are looked up here
 DEFAULT_KUPO = "http://10.150.0.71:1442"               # Kupo inside pool 1's container (lab address)
@@ -93,10 +101,27 @@ class DemoStatus:
         return status
 
 
-def make_handler(rd: reader.Reader, page_path: str,
-                 demo: DemoStatus | None = None) -> Type[BaseHTTPRequestHandler]:
-    """HTTP handler class serving GET / (page), /api/state (JSON for the page), /health (short status)
-    and POST /api/demo (the step of the live demo; a new, empty DemoStatus when none is given)."""
+def history_answer(rd: reader.Reader, query: Dict[str, List[str]]) -> Dict[str, Any]:
+    """The answer of /api/history for a parsed query (?range=...&sensor=ID|KIND&sensor=...).
+    Raises ValueError for a bad range or a bad list of sensors."""
+    wanted = query.get("sensor", [])
+    if not 1 <= len(wanted) <= sensor_stats.MAX_SENSORS:
+        raise ValueError("name 1 to %d sensors" % sensor_stats.MAX_SENSORS)
+    series, newest = rd.series([sensor_stats.parse_key(text) for text in wanted])
+    return sensor_stats.build_history(series, newest, query.get("range", [""])[0])
+
+
+def check_answer(rd: reader.Reader, query: Dict[str, List[str]], copy_dirs: Sequence[str]) -> Dict[str, Any]:
+    """The answer of /api/check for a parsed query (?txid=...). Raises ValueError for a bad transaction id."""
+    txid = query.get("txid", [""])[0]
+    return record_check.check_record(txid, copy_dirs, rd.kupo, rd.batch_hash(txid))
+
+
+def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = None,
+                 copy_dirs: Sequence[str] = ()) -> Type[BaseHTTPRequestHandler]:
+    """HTTP handler class serving GET / (page), /api/state (JSON for the page), /api/history (graphs and statistics),
+    /api/check (one record: copy and chain), /health (short status) and POST /api/demo (the step of the live demo; a
+    new, empty DemoStatus when none is given). copy_dirs = folders (wildcards allowed) with the gateways' batch files."""
     demo = demo or DemoStatus()
     class Handler(BaseHTTPRequestHandler):
         server_version = "sensorpage"
@@ -109,6 +134,18 @@ def make_handler(rd: reader.Reader, page_path: str,
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_json(self, answer):
+            self._send(200, json.dumps(answer).encode(), "application/json")
+
+        def _send_answer(self, make):
+            """Send as JSON what make(parsed query) returns; a ValueError means the query was bad."""
+            try:
+                answer = make(urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query))
+            except ValueError as err:
+                self._send(400, ("bad request: %s" % err).encode(), "text/plain")
+                return
+            self._send_json(answer)
+
         def do_GET(self):
             path = self.path.split("?")[0]
             if path in ("/", "/index.html"):
@@ -120,7 +157,11 @@ def make_handler(rd: reader.Reader, page_path: str,
             elif path == "/api/state":
                 state = rd.state()
                 state["demo"] = demo.get()
-                self._send(200, json.dumps(state).encode(), "application/json")
+                self._send_json(state)
+            elif path == "/api/history":
+                self._send_answer(lambda query: history_answer(rd, query))
+            elif path == "/api/check":
+                self._send_answer(lambda query: check_answer(rd, query, copy_dirs))
             elif path == "/health":
                 s = rd.state(max_batches=0)
                 body = json.dumps({"ok": True, "kupo_ok": s["kupo"]["ok"],
@@ -185,6 +226,10 @@ def main() -> None:
                     help="directory in pool 1's container with admin.addr, policy.id, token.hex (the registry coin "
                          "is read through Kupo so the page can show who is approved); "
                          "'none' = do not read the registry")
+    ap.add_argument("--copy-dir", action="append", default=[], metavar="FOLDER",
+                    help="folder with the batch files a gateway on this machine wrote (its outbox), for \"Check\" on the "
+                         "page; wildcards allowed (quote them); may be given more than once. Only files in these "
+                         "folders are read")
     ap.add_argument("--page", default=os.path.join(HERE, "page.html"))
     a = ap.parse_args()
     if a.poll < 1 or a.tip_interval < 1:
@@ -212,7 +257,8 @@ def main() -> None:
     threads.append(loop_thread(rd.poll_tip, a.tip_interval))
     for t in threads:
         t.start()
-    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(rd, a.page, DemoStatus()))
+    print("copies for Check: %s" % (", ".join(a.copy_dir) or "none (no --copy-dir)"), flush=True)
+    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(rd, a.page, DemoStatus(), a.copy_dir))
     httpd.daemon_threads = True
 
     def shutdown(signum, frame):        # httpd.shutdown() blocks, so it runs in its own thread

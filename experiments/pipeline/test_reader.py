@@ -471,6 +471,58 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(second["sensors"][0]["points"], first["sensors"][0]["points"])
 
 
+class BlockRateTest(unittest.TestCase):
+    """How long a block takes, for "about N minutes until final"."""
+
+    def watch(self, rate, start, blocks, seconds_per_block=5.0, first_block=100):
+        for i in range(blocks + 1):
+            rate.add(start + i * seconds_per_block, first_block + i)
+        return start + blocks * seconds_per_block
+
+    def test_known_only_after_enough_blocks(self):
+        rate = reader.BlockRate()
+        end = self.watch(rate, 1000, reader.BLOCK_RATE_MIN_BLOCKS)       # the first look does not count
+        self.assertIsNone(rate.seconds_per_block(end))
+        rate.add(end + 5, 100 + reader.BLOCK_RATE_MIN_BLOCKS + 1)
+        self.assertEqual(rate.seconds_per_block(end + 5), 5.0)
+
+    def test_the_same_block_again_changes_nothing(self):
+        rate = reader.BlockRate()
+        end = self.watch(rate, 1000, 20)
+        rate.add(end + 2, 120)
+        self.assertEqual(rate.seconds_per_block(end + 2), 5.0)
+
+    def test_a_chain_that_stands_still_is_not_guessed(self):
+        rate = reader.BlockRate()
+        end = self.watch(rate, 1000, 20)
+        self.assertIsNone(rate.seconds_per_block(end + reader.BLOCK_STALL_S + 1))
+        later = self.watch(rate, end + 3600, 5, first_block=121)           # starts again after the pause
+        self.assertIsNone(rate.seconds_per_block(later))
+
+    def test_a_new_chain_starts_again(self):
+        rate = reader.BlockRate()
+        end = self.watch(rate, 1000, 20)
+        rate.add(end + 1, 3)
+        self.assertIsNone(rate.seconds_per_block(end + 1))
+
+    def test_only_the_last_minutes_count(self):
+        rate = reader.BlockRate()
+        end = self.watch(rate, 1000, 20, seconds_per_block=30.0)
+        end = self.watch(rate, end + 5, 200, seconds_per_block=5.0, first_block=121)
+        self.assertEqual(rate.seconds_per_block(end), 5.0)
+
+    def test_in_the_state(self):
+        kupo, tip, clock = FakeKupo(), FakeTip(), FakeClock()
+        rd = reader.Reader(kupo, tip, gateways=GATEWAYS, clock=clock, log=lambda m: None)
+        rd.poll_tip()
+        self.assertIsNone(rd.state()["seconds_per_block"])
+        for _ in range(20):
+            clock.t += 4
+            tip.advance(1)
+            rd.poll_tip()
+        self.assertEqual(rd.state()["seconds_per_block"], 4.0)
+
+
 class ServerTest(unittest.TestCase):
     def test_http_endpoints(self):
         kupo, tip, clock = FakeKupo(), FakeTip(), FakeClock()

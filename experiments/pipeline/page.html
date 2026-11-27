@@ -15,6 +15,9 @@
     --agri: #008300; --agri-tint: #eef7ee;
     --energy: #eda100; --energy-tint: #fdf6e1;
     --water: #2a78d6; --other: #8b95a3; --other-tint: #f0f2f5;
+    /* Sensors view: the colours of the up to 6 selected sensors (dataviz skill, slots 1 to 6 in this order, checked
+       with its validator on the panel colour in light and dark mode) */
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -24,6 +27,7 @@
       --agri: #008300; --agri-tint: #142a1a;
       --energy: #c98500; --energy-tint: #2b2512;
       --water: #3987e5; --other: #7d8898; --other-tint: #222a34;
+      --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
     }
   }
   * { box-sizing: border-box; }
@@ -256,41 +260,106 @@
   .bar i { display: block; height: 100%; background: var(--accent); } .bar i.final { background: var(--ok); }
   .banner { display: none; background: var(--bad-bg); color: var(--bad); padding: 8px 20px; font-weight: 600; }
   .banner.show { display: block; } .banner.warn { background: var(--warn-bg); color: var(--warn); }
-  .gh { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; margin: 6px 0 8px; }
-  .gh b { font-size: 15px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; margin-bottom: 14px; }
-  .card { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px 8px; cursor: pointer; background: var(--panel); }
-  .card:hover { border-color: var(--accent); } .card.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--info-bg); }
-  .card.dim .val { opacity: .45; }
-  .card .row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-  .card .name { font-size: 12.5px; color: var(--muted); }
-  .card .val { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; }
-  .card .val small { font-size: 13px; font-weight: 500; color: var(--muted); }
-  .card svg { width: 100%; height: 30px; display: block; margin-top: 2px; }
-  .card svg path { fill: none; stroke: var(--accent); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
-  .card.dim svg path { stroke: var(--bar); }
-  #chartbox { display: none; position: relative; }
-  #chartbox.show { display: block; }
-  #chart { width: 100%; height: 300px; display: block; cursor: crosshair; touch-action: pan-y; }
-  #chart text { fill: var(--muted); font-size: 11px; font-family: inherit; }
-  #chart .grid { stroke: var(--line); stroke-width: 1; }
-  #chart .lim { stroke: var(--bad); stroke-width: 1; stroke-dasharray: 5 4; opacity: .7; }
-  #chart .ln { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
-  #chart .dot { fill: var(--accent); } #chart .dot.oor { fill: var(--bad); }
-  #chart .cross { stroke: var(--muted); stroke-width: 1; }
-  #chart .hdot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; } #chart .hdot.oor { fill: var(--bad); }
-  #tip2 { position: absolute; display: none; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
-          border-radius: 6px; padding: 6px 9px; font-size: 12.5px; box-shadow: 0 2px 10px rgba(0,0,0,.18); white-space: nowrap; z-index: 4; }
-  #tip2 b { font-size: 15px; font-variant-numeric: tabular-nums; }
-  .facts { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 4px 0 2px; }
-  .facts span { color: var(--muted); font-size: 13px; } .facts b { color: var(--text); font-variant-numeric: tabular-nums; }
-  .big { display: flex; flex-wrap: wrap; gap: 8px 36px; margin: 6px 0 4px; }
-  .big div { line-height: 1.2; } .big b { font-size: 26px; font-variant-numeric: tabular-nums; } .big small { display: block; color: var(--muted); }
-  button.verify { font: inherit; font-size: 12.5px; padding: 2px 10px; border: 1px solid var(--accent); color: var(--accent); background: none; border-radius: 6px; cursor: pointer; }
-  button.verify:hover { background: var(--info-bg); }
-  tr.detail td { background: var(--info-bg); font-size: 13px; }
-  tr.detail dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; }
-  tr.detail dt { color: var(--muted); } tr.detail dd { margin: 0; }
+  /* ---- Sensors view: the list on the left, graphs and statistics on the right; each side scrolls on its own */
+  #tab-sensors.on { display: grid; grid-template-columns: clamp(235px, 18vw, 320px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+                    gap: 12px; flex: 1 1 0; min-height: 420px; }
+  .c1 { --c: var(--s1); } .c2 { --c: var(--s2); } .c3 { --c: var(--s3); } .c4 { --c: var(--s4); } .c5 { --c: var(--s5); } .c6 { --c: var(--s6); }
+  .s-pick { display: flex; flex-direction: column; min-height: 0; }
+  .s-pick-head { padding: 9px 12px 7px; border-bottom: 1px solid var(--line); }
+  .s-pick-head span { display: block; font-size: 12.5px; color: var(--muted); }
+  .s-pick-head span.limit { color: var(--warn); font-weight: 650; }
+  #s-list { overflow-y: auto; min-height: 0; padding: 0 6px 8px; }
+  .pick-site { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; padding: 11px 6px 4px; }
+  .pick-site b { font-size: 13.5px; }
+  .pick-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 9px; align-items: center; width: 100%; font: inherit;
+           text-align: left; background: none; color: var(--text); border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+  .pick-row:hover { border-color: var(--accent); }
+  .pick-row:focus-visible, .seg button:focus-visible, svg.g:focus-visible, button.btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+  .pick-row.on { background: var(--info-bg); }
+  .pick-sw { width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid var(--muted); }
+  .pick-row.on .pick-sw { border-color: var(--c); background: var(--c); }
+  .pick-name { min-width: 0; font-size: 13.5px; line-height: 1.25; }
+  .pick-name b { font-weight: 650; }
+  .pick-name small { display: block; font-size: 12px; color: var(--muted); }
+  .pick-name .badge { font-size: 11px; padding: 0 7px; }
+  .pick-val { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
+  .pick-val b { font-size: 16px; font-weight: 650; color: var(--text); }
+  .pick-row.silent .pick-val b { color: var(--muted); font-weight: 500; }
+  .s-main { min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .s-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 10px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  .seg button { font: inherit; font-size: 14px; font-weight: 600; padding: 5px 16px; border: 0; border-right: 1px solid var(--line);
+                background: none; color: var(--text); cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: var(--accent); color: var(--panel); }
+  #s-graphs.stale { opacity: .55; }
+  .g-card { padding: 8px 12px 2px; margin-bottom: 10px; }
+  .g-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; }
+  .g-head b { font-size: 15px; }
+  .g-legend { display: inline-flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; }
+  .key { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c); }
+  .g-note { font-size: 12px; color: var(--muted); }
+  svg.g { width: 100%; display: block; cursor: crosshair; touch-action: pan-y; }
+  svg.g text { fill: var(--muted); font-size: 11.5px; font-family: inherit; font-variant-numeric: tabular-nums; }
+  svg.g text.end-label { fill: var(--text); font-weight: 600; }
+  svg.g text.limit-name { paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
+  svg.g .grid { stroke: var(--line); stroke-width: 1; }
+  svg.g .normal-band { fill: var(--muted); opacity: .13; }
+  svg.g .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 4; }
+  svg.g .ln { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  svg.g .pt { fill: var(--c); stroke: var(--panel); stroke-width: 2; }
+  svg.g .cross { stroke: var(--muted); stroke-width: 1; }
+  #s-tip { position: fixed; display: none; pointer-events: none; z-index: 4; background: var(--panel); border: 1px solid var(--line);
+           border-radius: 8px; padding: 7px 11px; font-size: 12.5px; box-shadow: 0 2px 12px rgba(0,0,0,.22); }
+  #s-tip table { width: auto; }
+  #s-tip td { padding: 1px 0 1px 10px; border: 0; white-space: nowrap; }
+  #s-tip td:first-child { padding-left: 0; }
+  #s-tip b { font-size: 14.5px; }
+  .stats th { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); vertical-align: bottom; }
+  .stats th small { display: block; font-weight: 400; color: var(--muted); }
+  .stats td { padding: 5px 8px; font-size: 14px; }
+  .stats td small { display: block; font-size: 11.5px; color: var(--muted); }
+  .stats td:first-child { color: var(--muted); font-size: 13px; }
+  /* ---- Trust view: the counts, the newest records on the left, the check of one record on the right */
+  .safe-line { margin: 4px 0 2px; font-size: 19px; }
+  .safe-line b { font-size: 22px; }
+  .safe-back { margin: 2px 0; font-weight: 650; color: var(--bad); }
+  .safe-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 18px; align-items: start; }
+  .safe-grid h3 { margin-top: 8px; }
+  .records td { padding: 5px 8px; }
+  .records tr.picked td { background: var(--info-bg); }
+  button.btn { font: inherit; font-size: 13px; font-weight: 600; padding: 3px 14px; border: 1px solid var(--accent); color: var(--accent);
+               background: none; border-radius: 6px; cursor: pointer; }
+  button.btn:hover { background: var(--info-bg); }
+  button.btn:disabled { opacity: .45; cursor: default; background: none; }
+  .check-panel { position: sticky; top: 0; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--bg); }
+  .check-panel p { margin: 6px 0; }
+  .check-title { font-weight: 650; }
+  .verdict { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 6px; font-size: 21px; font-weight: 650; line-height: 1.3; }
+  .verdict svg.i { width: 28px; height: 28px; }
+  .verdict.good svg.i { color: var(--ok); } .verdict.bad svg.i { color: var(--bad); } .verdict.unknown svg.i { color: var(--muted); }
+  .diffs { margin: 6px 0; padding: 8px 12px 8px 28px; border-radius: 8px; background: var(--bad-bg); }
+  .diffs li { margin: 2px 0; overflow-wrap: anywhere; }
+  .edited-note { padding: 7px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+  .check-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+  .fine-print { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .checked-what { border-top: 1px solid var(--line); padding-top: 8px; font-size: 13px; color: var(--muted); }
+  @media (max-width: 1100px) { .safe-grid { grid-template-columns: minmax(0, 1fr); } .check-panel { position: static; } }
+  @media (max-height: 880px) and (min-width: 1001px) {     /* laptop height: a tighter Trust view, so it fits without scrolling */
+    #tab-trust section { padding: 8px 16px; margin-bottom: 8px; }
+    #tab-trust p.sub { margin-bottom: 4px; font-size: 12px; }
+    #tab-trust th { padding: 2px 8px; }
+    #tab-trust td { padding: 2px 8px; }
+    .safe-line { font-size: 17px; margin: 0; } .safe-line b { font-size: 19px; }
+    #tab-trust .bar.wide { margin: 2px 0 0; height: 8px; }
+    .safe-grid h3 { margin: 6px 0 4px; }
+    button.btn { padding: 1px 12px; }
+  }
+  @media (max-width: 1000px) {
+    #tab-sensors.on { display: block; min-height: 0; }
+    .s-pick { max-height: 44vh; margin-bottom: 12px; }
+    .s-main { overflow: visible; }
+  }
   .empty { color: var(--muted); padding: 10px 2px; }
   .wrap { overflow-x: auto; }
 </style>
@@ -308,7 +377,7 @@
     </button>
     <button data-tab="sensors">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-8 5 16 3-8h5"/></svg>
-      <span class="b-label">Sensors</span><span class="b-hint">every sensor's graph</span>
+      <span class="b-label">Sensors</span><span class="b-hint">graphs and averages</span>
     </button>
     <button data-tab="trust">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
@@ -350,22 +419,29 @@
       </div>
       <div class="box"><h2>Latest records on the blockchain</h2>
         <table>
-          <thead><tr><th>Time (UTC)</th><th>Site</th><th class="num hide-narrow hide-mid">Readings</th><th>Status</th></tr></thead>
+          <thead><tr><th>Time (UTC)</th><th>Site</th><th class="num">Readings</th></tr></thead>
           <tbody id="ov-records"></tbody>
         </table>
       </div>
     </div>
   </div>
   <div class="tab" id="tab-sensors">
-    <section id="chartbox">
-      <b id="charttitle"></b> <span class="muted small" id="chartnote"></span>
-      <div class="facts" id="facts"></div>
-      <svg id="chart" viewBox="0 0 900 300" role="img" aria-label="Recent values of the selected sensor"></svg>
-      <div id="tip2"></div>
-    </section>
-    <p class="sub">Every value shown here was read back from the blockchain, not from the sensor. Click a sensor to see its graph. "Silent" means no new reading
-       arrived for <span id="sa">90</span> seconds.</p>
-    <div id="groups"></div>
+    <div class="box s-pick">
+      <div class="s-pick-head"><b>Sensors</b><span id="s-count" aria-live="polite">Click a sensor to add or remove its graph.</span></div>
+      <div id="s-list"></div>
+    </div>
+    <div class="s-main">
+      <div class="s-controls"><div class="seg" id="s-ranges" role="group" aria-label="Time range"></div><span class="muted small" id="s-note"></span></div>
+      <div id="s-graphs"></div>
+      <section id="s-statbox">
+        <h2>Statistics of the chosen range</h2>
+        <div class="wrap"><table class="stats" id="s-stats"></table></div>
+        <p class="sub" id="s-explain"></p>
+      </section>
+      <p class="sub">Every value shown here was read back from the blockchain, not from the sensor. "Silent" means no new reading
+         arrived for <span id="sa">90</span> seconds.</p>
+    </div>
+    <div id="s-tip" role="status"></div>
   </div>
 
   <div class="tab" id="tab-trust">
@@ -380,19 +456,22 @@
     </section>
     <section>
       <h2>Is the stored data safe?</h2>
-      <p class="sub">A batch is first "settling": it is in a block, but a rare rollback could still move it. After <span id="fd">60</span> more blocks it is
-         <b>final</b>: it can no longer be changed or removed by anyone.</p>
-      <div class="big">
-        <div><b id="t-final">-</b><small>batches final</small></div>
-        <div><b id="t-settling">-</b><small>settling</small></div>
-        <div><b id="t-back">-</b><small>rolled back</small></div>
-      </div>
+      <p class="sub">A new record is first waiting: it is in a block, but a rare rollback could still move it. When <span id="fd">60</span>
+         blocks are on it, it is <b>final</b>: it can no longer be changed or removed by anyone.</p>
+      <div class="safe-line" id="t-line">-</div>
+      <p class="sub" id="t-explain"></p>
+      <p class="safe-back" id="t-back"></p>
       <span class="bar wide"><i id="t-bar" class="final" style="width:0"></i></span>
-      <h3>Latest batches <span class="muted small">(click "Verify" to see the proof)</span></h3>
-      <div class="wrap"><table>
-        <thead><tr><th>Arrived</th><th>Gateway</th><th class="num">Readings</th><th>Status</th><th></th></tr></thead>
-        <tbody id="batches-trust"></tbody>
-      </table></div>
+      <div class="safe-grid">
+        <div id="records-box">
+          <h3>Latest records <span class="muted small hide-narrow">(the list holds still while the mouse is on it)</span></h3>
+          <div class="wrap"><table class="records">
+            <thead id="records-head"></thead>
+            <tbody id="records-trust"></tbody>
+          </table></div>
+        </div>
+        <div class="check-panel" id="check-panel" aria-live="polite"></div>
+      </div>
     </section>
   </div>
 
@@ -403,7 +482,7 @@
     </section>
     <section>
       <h2>Latest batches (technical)</h2>
-      <p class="sub">Depth = blocks on top of the block that holds the batch. <span id="olderfinal"></span></p>
+      <p class="sub"><b id="d-totals"></b> Depth = blocks on top of the block that holds the batch. <span id="olderfinal"></span></p>
       <div class="wrap"><table>
         <thead><tr><th>Gateway (signer)</th><th class="num">Batch no.</th><th class="num">Readings</th><th>Seen</th><th class="num">Block</th>
           <th>Depth</th><th>Transaction</th><th>Warnings</th></tr></thead>
@@ -434,6 +513,7 @@
   // Overview colours are in the CSS (--agri, --energy, --water). Here: which colour a sector gets.
   var SECTOR_CLASS = {"Agriculture": "agri", "Energy": "energy"};   // any other sector is grey
   var UNKNOWN_SIGNER = "Unknown signer";
+  var EDIT_STEP = 5;                  // "Change one value in the copy" adds this much to one value
   var MAX_STATUS_LINES = 3;           // the status line names at most this many sites with a problem
   var MAX_ADVICE_LINES = 3;           // water advice lines shown at most
   var LATEST_RECORDS = 5;             // newest batches in the small list
@@ -441,6 +521,29 @@
   var METER_DECIMALS = 0;             // kW on a meter are shown as whole numbers
   var BAND_MARGIN = 1;                // a scale with a normal band shows this many band widths on each side of the band
   var VOLTAGE_DECIMALS = 0, FREQUENCY_DECIMALS = 2;
+  // Sensors view
+  var MAX_PICKS = 6;                  // sensors that can be selected at the same time (one colour each)
+  var RANGES = [{key: "300", label: "5 min"}, {key: "1800", label: "30 min"}, {key: "all", label: "All"}];
+  var DEFAULT_RANGE = "1800";
+  var DEFAULT_KINDS = [["soil_moisture", 2], ["power", 1]];     // shown while nothing was chosen: kind, how many
+  var FALLBACK_PICKS = 2;             // ... and when there is no sensor of these kinds, the first ones
+  var SENSOR_KEY = /^[A-Za-z0-9_.-]{1,64}\|[a-z_]+$/;           // "<sensor id>|<kind>"
+  var HISTORY_TIMEOUT_MS = 15000;
+  var GRAPH = {left: 52, right: 14, labelRight: 78, top: 10, bottom: 24, minWidth: 260,
+               minHeight: 190, maxHeight: 380, aroundAll: 200, aroundEach: 62};     // pixels
+  var END_LABELS_MAX = 4;             // lines of one graph are named at their ends only up to this many ...
+  var END_LABELS_MIN_WIDTH = 520;     // ... in a graph at least this wide ...
+  var END_LABEL_GAP = 13;             // ... and when the names are at least this many pixels apart
+  var LIMIT_NAME_WIDTH = 150;         // pixels between the names of the dashed limits of different kinds
+  var TIME_STEPS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
+  var PIXELS_PER_TIME_TICK = 90;
+  var HOVER_EDGE = 0.003;             // the readout takes a reading up to this share of the range beyond a line's end ...
+  var HOVER_EDGE_MIN_S = 10;          // ... but at least this many seconds
+  var HOVER_KEY_STEPS = 100;          // the arrow keys move the readout by 1/100 of the range
+  // Trust view
+  var TRUST_RECORDS = 8;              // newest records offered for a check
+  var CHECK_TIMEOUT_MS = 30000;
+  var MAX_DIFFERENCES = 8;            // differences listed one by one
   // Columns of the agriculture table (shown when at least one site has a value): key in overview.agriculture.sites
   var AGRI_COLUMNS = [
     {key: "soil_moisture_pct", label: "Soil moisture", unit: "%", decimals: 1},
@@ -454,13 +557,33 @@
   var INFO_ICON = "<svg " + ICON_ATTR + "><path d=\"M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm0 3.6a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4zm1.5 9.4h-3v-1.2h.9v-3.3h-.9V9h2.1v4.3h.9v1.2z\"/></svg>";
   var CHECK_ICON = "<svg " + ICON_ATTR + "><path d=\"M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm-1.2 12.2L5.4 10.3l1.2-1.2 2.2 2.2 4.6-4.6 1.2 1.2z\"/></svg>";
   var DROP_ICON = "<svg " + ICON_ATTR + "><path d=\"M10 1.5C7.6 5 4.5 8.2 4.5 12a5.5 5.5 0 0 0 11 0C15.5 8.2 12.4 5 10 1.5z\"/></svg>";
+  var CROSS_ICON = "<svg " + ICON_ATTR + "><path d=\"M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm3.7 11-1.2 1.2L10 11.2l-2.5 2.5-1.2-1.2L8.8 10 6.3 7.5l1.2-1.2L10 8.8l2.5-2.5 1.2 1.2L11.2 10z\"/></svg>";
   var THERMOMETER_ICON = "<svg " + ICON_ATTR + "><path d=\"M8 3.5a2 2 0 1 1 4 0v7.2a4 4 0 1 1-4 0zM10 8v5.2a1.6 1.6 0 1 0 0 0z\" fill-rule=\"evenodd\"/></svg>";
 
-  var selected = null;       // key of the selected sensor: "sensor|kind" (can be given in the address as #AGRI_001|temperature)
-  try { if (location.hash.length > 1) selected = decodeURIComponent(location.hash.slice(1)); } catch (e) { selected = null; }
-  var last = null, failed = false, openTx = {}, tab = DEFAULT_TAB;
+  // ------------------------------------------------------------------ what is selected (kept in the address)
+  // The address keeps the selection of the Sensors view: #s=VIN_001|soil_moisture,,SOL_001|power&r=300
+  // (an empty place keeps the colours of the others). An old address #AGRI_001|temperature selects that one sensor.
+  function decodeKey(text) {
+    try { var key = decodeURIComponent(text); return SENSOR_KEY.test(key) ? key : null; } catch (e) { return null; }
+  }
+  function readHash(hash) {
+    var out = {picks: null, range: null}, text = hash.replace(/^#/, "");
+    text.split("&").forEach(function (part) {
+      var m = /^([sr])=(.*)$/.exec(part);
+      if (!m) return;
+      if (m[1] === "s") out.picks = m[2].split(",").slice(0, MAX_PICKS).map(decodeKey);
+      else if (RANGES.some(function (r) { return r.key === m[2]; })) out.range = m[2];
+    });
+    if (!out.picks && !out.range && decodeKey(text)) out.picks = [decodeKey(text)];
+    if (out.picks && !out.picks.some(Boolean)) out.picks = null;
+    return out;
+  }
+  var fromAddress = readHash(location.hash);
+  var picks = fromAddress.picks;                    // null = nothing chosen yet: a default selection is shown
+  var range = fromAddress.range || DEFAULT_RANGE;
+  var last = null, failed = false, tab = DEFAULT_TAB;
   var demoTabKey = "";       // step and tab of the live demo that the page last switched to (switch only on a change)
-  if (selected) tab = "sensors";      // an address with #sensor|kind opens that sensor
+  if (picks || fromAddress.range) tab = "sensors";  // an address with a selection opens the Sensors view
   try { var q = /[?&]tab=(overview|sensors|trust|details)/.exec(location.search); if (q) tab = q[1]; } catch (e) {}
 
   function $(id) { return document.getElementById(id); }
@@ -469,11 +592,63 @@
       return {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[c];
     });
   }
+  // ---- record comparison: pure functions, no page access (test_server.py runs this block with node)
   function two(n) { return (n < 10 ? "0" : "") + n; }
   function clock(epoch) {
     var d = new Date(epoch * 1000);
     return two(d.getUTCHours()) + ":" + two(d.getUTCMinutes()) + ":" + two(d.getUTCSeconds());
   }
+  function kindName(k) { return String(k).replace("_", " "); }
+  // a reading as text: 2450 with scale 100 -> "24.50 °C"
+  function readingText(r) {
+    var decimals = r.scale > 1 ? String(r.scale - 1).length : 0;
+    return (r.value / r.scale).toFixed(decimals) + (r.unit ? " " + r.unit : "");
+  }
+  function sameReading(a, b) { return a.value === b.value && a.scale === b.scale && a.ts === b.ts && a.kind === b.kind; }
+  // Compare the copy of a record with the record on the chain. Readings belong together when they have the same sensor
+  // and sequence number. Result: total = readings on the chain, matched = of them identical in the copy, extra = readings
+  // only in the copy, differences = everything that is not equal, ok = no difference at all.
+  function compareRecords(chain, copy) {
+    var waiting = Object.create(null), differences = [], matched = 0, extra = 0;
+    ["gateway", "batch_no"].forEach(function (field) {
+      if (chain[field] !== copy[field]) differences.push({type: "header", field: field, chain: chain[field], copy: copy[field]});
+    });
+    copy.readings.forEach(function (r) { var k = r.sensor + "|" + r.seq; (waiting[k] = waiting[k] || []).push(r); });
+    chain.readings.forEach(function (c) {
+      var list = waiting[c.sensor + "|" + c.seq] || [];
+      var i = 0;
+      list.forEach(function (r, n) { if (sameReading(c, r)) i = n; });       // prefer an identical one
+      var found = list.splice(i, 1)[0];
+      if (!found) differences.push({type: "missing", chain: c});
+      else if (sameReading(c, found)) matched++;
+      else differences.push({type: "changed", chain: c, copy: found});
+    });
+    Object.keys(waiting).forEach(function (k) {
+      waiting[k].forEach(function (r) { extra++; differences.push({type: "extra", copy: r}); });
+    });
+    return {total: chain.readings.length, matched: matched, extra: extra, differences: differences, ok: differences.length === 0};
+  }
+  // one difference in words
+  function differenceText(d) {
+    if (d.type === "header") return (d.field === "batch_no" ? "Record number" : "Gateway name") + ": copy says " + d.copy + ", blockchain says " + d.chain;
+    var r = d.chain || d.copy;
+    var where = "Sensor " + r.sensor + " (" + kindName(r.kind) + "), " + clock(r.ts) + " UTC: ";
+    if (d.type === "missing") return where + "missing in the copy, blockchain says " + readingText(d.chain);
+    if (d.type === "extra") return where + "copy says " + readingText(d.copy) + ", the blockchain has no such reading";
+    var parts = [];
+    if (d.copy.value !== d.chain.value || d.copy.scale !== d.chain.scale) parts.push("copy says " + readingText(d.copy) + ", blockchain says " + readingText(d.chain));
+    if (d.copy.ts !== d.chain.ts) parts.push("copy says time " + clock(d.copy.ts) + ", blockchain says " + clock(d.chain.ts));
+    if (d.copy.kind !== d.chain.kind) parts.push("copy says " + kindName(d.copy.kind) + ", blockchain says " + kindName(d.chain.kind));
+    return where + parts.join("; ");
+  }
+  // a copy of the record in which the value of one reading (the middle one) is `step` units higher
+  function changeOneValue(record, step) {
+    var changed = JSON.parse(JSON.stringify(record));
+    var r = changed.readings[Math.floor(changed.readings.length / 2)];
+    if (r) r.value += step * r.scale;
+    return changed;
+  }
+  // ---- end of record comparison
   function dateclock(epoch) { return new Date(epoch * 1000).toISOString().slice(0, 10) + " " + clock(epoch); }
   function dur(s) {
     if (s === null || s === undefined) return "-";
@@ -492,7 +667,6 @@
     if (a === false) return badge("b-bad", "✖ Not approved", "not on the list: the contract refuses its data, nothing reaches the chain");
     return badge("b-plain", "list unknown", "the approved-gateway list could not be read from the chain");
   }
-  function kindName(k) { return k.replace("_", " "); }
 
   // ------------------------------------------------------------------ numbers of the other views
   // The silent limit and the final depth are named in the texts of the Sensors and Trust views.
@@ -501,53 +675,457 @@
     renderChain(s);
   }
 
-  // ------------------------------------------------------------------ sensors tab
-  function spark(points) {
-    var p = points.slice(-40), n = p.length;
-    if (n < 2) return "<svg viewBox=\"0 0 100 30\" preserveAspectRatio=\"none\"></svg>";
-    var lo = Infinity, hi = -Infinity;
-    p.forEach(function (q) { lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); });
-    var d = hi - lo || 1;
-    return "<svg viewBox=\"0 0 100 30\" preserveAspectRatio=\"none\"><path d=\"" + p.map(function (q, i) {
-      return (i ? "L" : "M") + (i / (n - 1) * 100).toFixed(1) + " " + (28 - (q[1] - lo) / d * 26).toFixed(1);
-    }).join(" ") + "\"/></svg>";
-  }
-  function renderSensors(s) {
-    var gws = {}, order = [];
+  // ------------------------------------------------------------------ sensors tab: the list and the selection
+  function keyOf(x) { return x.sensor + "|" + x.kind; }
+  function byGateway(s) {
+    var groups = {}, order = [];
+    s.gateways.forEach(function (g) { if (g.name) order.push(g.name); });
     s.sensors.forEach(function (x) {
       var g = x.gateway || "unknown";
-      if (!gws[g]) { gws[g] = []; order.push(g); }
-      gws[g].push(x);
+      if (!groups[g]) { groups[g] = []; if (order.indexOf(g) < 0) order.push(g); }
+      groups[g].push(x);
     });
-    order.sort();
-    var appr = {}, st = {};
-    s.gateways.forEach(function (g) { if (g.name) { appr[g.name] = g.approved; st[g.name] = g; } });
-    var out = [];
-    order.forEach(function (g) {
-      var list = gws[g], live = list.filter(function (x) { return !x.silent; }).length;
-      out.push("<div class=\"gh\"><b>Gateway " + esc(g) + "</b>" + approvedBadge(appr[g] === undefined ? null : appr[g]) +
-        "<span class=\"muted small\">" + live + " of " + list.length + " sensors live</span></div><div class=\"grid\">");
-      list.forEach(function (x) {
-        var key = x.sensor + "|" + x.kind, pill;
-        if (x.silent) pill = badge("b-warn", "Silent", "no new reading from the chain for more than " + s.silent_after + " s (server clock)");
-        else if (x.out_of_range) pill = badge("b-bad", "Out of range", "outside " + (s.limits[x.kind] || []).join(" .. "));
-        else pill = badge("b-ok", "Live");
-        out.push("<div class=\"card" + (key === selected ? " sel" : "") + (x.silent ? " dim" : "") + "\" data-key=\"" + esc(key) + "\">" +
-          "<div class=\"row\"><span class=\"name\">" + esc(x.sensor) + " · " + esc(kindName(x.kind)) + "</span>" + pill + "</div>" +
-          "<div class=\"val\">" + esc(x.text) + " <small>" + esc(x.unit) + "</small></div>" + spark(x.points) +
-          "<div class=\"muted small\">" + (x.silent ? "last value " : "updated ") + dur(x.seen_age) + " ago</div></div>");
+    return order.filter(function (g) { return groups[g]; }).map(function (g) { return {gateway: g, sensors: groups[g]}; });
+  }
+  // the selection shown while nothing was chosen, so that the page is never empty
+  function defaultPicks(s) {
+    var all = [], out = [];
+    byGateway(s).forEach(function (group) { all = all.concat(group.sensors); });
+    DEFAULT_KINDS.forEach(function (want) {
+      var found = all.filter(function (x) { return x.kind === want[0] && !x.silent; });
+      if (!found.length) found = all.filter(function (x) { return x.kind === want[0]; });
+      out = out.concat(found.slice(0, want[1]).map(keyOf));
+    });
+    return out.length ? out : all.slice(0, FALLBACK_PICKS).map(keyOf);
+  }
+  // the selected keys by colour place (MAX_PICKS places, null = free). Sensors that are not on the chain are left out;
+  // when none is left, the default selection is shown.
+  function shownPicks(s) {
+    var known = {};
+    s.sensors.forEach(function (x) { known[keyOf(x)] = true; });
+    var out = (picks || []).map(function (k) { return k && known[k] ? k : null; });
+    if (!out.some(Boolean)) out = defaultPicks(s);
+    while (out.length < MAX_PICKS) out.push(null);
+    return out;
+  }
+  function saveSelection() {
+    var places = (picks || []).map(function (k) { return k ? encodeURIComponent(k) : ""; }).join(",");
+    try { history.replaceState(null, "", "#" + (picks ? "s=" + places + "&" : "") + "r=" + range); } catch (e) {}
+  }
+  var pickNote = "";          // why the last click changed nothing
+  function togglePick(key) {
+    var next = shownPicks(last), at = next.indexOf(key), free = next.indexOf(null);
+    pickNote = "";
+    if (at >= 0 && next.filter(Boolean).length === 1) pickNote = "At least one sensor stays selected.";
+    else if (at >= 0) next[at] = null;
+    else if (free >= 0) next[free] = key;
+    else pickNote = "At most " + MAX_PICKS + " sensors: remove one first.";
+    if (!pickNote) { picks = next; saveSelection(); }
+    render(last);
+  }
+  // The list is built again only when sensors or sites change; the values are updated in place, so a click is never
+  // lost while the page refreshes. A sensor gets a badge only when something is wrong: "Silent" or "Out of range".
+  var listRows = {};
+  function sensorListHtml(s, groups) {
+    var sites = {};
+    buildSites(s).forEach(function (site) { if (site.id) sites[site.id] = site; });
+    return groups.map(function (group) {
+      var site = sites[group.gateway], g = group.gateway;
+      return "<div class=\"pick-site\"><b>" + esc(site ? siteLabel(site) : g) + "</b>" +
+        "<span class=\"muted small\" data-live=\"" + esc(g) + "\"></span></div>" +
+        group.sensors.map(function (x) {
+          return "<button type=\"button\" class=\"pick-row\" data-key=\"" + esc(keyOf(x)) + "\"><i class=\"pick-sw\"></i><span class=\"pick-name\"><b>" + esc(x.sensor) +
+            "</b><small></small></span><span class=\"pick-val\"></span></button>";
+        }).join("");
+    }).join("") || "<div class=\"empty\">No sensor readings on the chain yet.</div>";
+  }
+  function renderSensorList(s, chosen) {
+    var groups = byGateway(s), html = sensorListHtml(s, groups);
+    if (setHtml("s-list", html)) {
+      listRows = {};
+      Array.prototype.forEach.call($("s-list").querySelectorAll(".pick-row"), function (row) { listRows[row.getAttribute("data-key")] = row; });
+    }
+    groups.forEach(function (group) {
+      var live = group.sensors.filter(function (x) { return !x.silent; }).length;
+      var label = $("s-list").querySelector("[data-live=\"" + CSS.escape(group.gateway) + "\"]");
+      if (label) label.textContent = live + " of " + group.sensors.length + " live";
+    });
+    s.sensors.forEach(function (x) {
+      var row = listRows[keyOf(x)], at = chosen.indexOf(keyOf(x));
+      if (!row) return;
+      row.className = "pick-row" + (at >= 0 ? " on c" + (at + 1) : "") + (x.silent ? " silent" : "");
+      row.setAttribute("aria-pressed", at >= 0 ? "true" : "false");
+      var flag = x.silent ? badge("b-warn", "Silent", "no new reading from the chain for " + dur(x.seen_age)) :
+        x.out_of_range ? badge("b-bad", "Out of range", "outside " + (s.limits[x.kind] || []).join(" .. ")) : "";
+      row.querySelector("small").innerHTML = esc(kindName(x.kind)) + (flag ? " " + flag : "");
+      row.querySelector(".pick-val").innerHTML = "<b>" + esc(x.text) + "</b> " + esc(x.unit);
+    });
+    var count = $("s-count");
+    count.className = pickNote ? "limit" : "";
+    count.textContent = pickNote || chosen.filter(Boolean).length + " of at most " + MAX_PICKS + " selected. Click a sensor to add or remove it.";
+  }
+  function renderRanges() {
+    setHtml("s-ranges", RANGES.map(function (r) {
+      return "<button type=\"button\" data-range=\"" + r.key + "\" class=\"" + (r.key === range ? "on" : "") + "\" aria-pressed=\"" + (r.key === range) + "\">" + r.label + "</button>";
+    }).join(""));
+  }
+
+  // ------------------------------------------------------------------ sensors tab: the history from the server
+  var hist = null;            // the last answer of /api/history, with .query = what was asked
+  var histRequest = null, histFailed = false;
+  var chosenNow = [];         // the selection by colour place, as shown now
+  function historyQuery(chosen) {
+    return "range=" + range + chosen.filter(Boolean).map(function (k) { return "&sensor=" + encodeURIComponent(k); }).join("");
+  }
+  function loadHistory(query) {
+    if (histRequest && histRequest.query === query) return;       // already on its way
+    if (histRequest) histRequest.abort();
+    var req = new XMLHttpRequest();
+    histRequest = req; req.query = query;
+    req.open("GET", "/api/history?" + query);
+    req.timeout = HISTORY_TIMEOUT_MS;
+    function done(answer) {
+      histRequest = null;
+      histFailed = !answer;
+      if (answer) { answer.query = query; hist = answer; }
+      drawHistory();
+    }
+    req.onload = function () {
+      var answer = null;
+      try { if (req.status === 200) answer = JSON.parse(req.responseText); } catch (e) { answer = null; }
+      done(answer);
+    };
+    req.onerror = req.ontimeout = function () { done(null); };
+    req.send();
+  }
+  function renderSensors(s) {
+    chosenNow = shownPicks(s);
+    renderSensorList(s, chosenNow);
+    renderRanges();
+    if (chosenNow.some(Boolean)) loadHistory(historyQuery(chosenNow));
+    drawHistory();
+  }
+  // the series of the history that are still selected, in the order of their colour places
+  function shownSeries() {
+    if (!hist) return [];
+    return hist.series.filter(function (x) { return chosenNow.indexOf(x.key) >= 0; })
+      .sort(function (a, b) { return chosenNow.indexOf(a.key) - chosenNow.indexOf(b.key); });
+  }
+  function colourClass(series) { return "c" + (chosenNow.indexOf(series.key) + 1); }
+  function drawHistory() {
+    if (tab !== "sensors" || hovering) return;       // do not redraw under the mouse: the graphs hold while you look
+    var series = shownSeries();
+    var stale = !!hist && hist.query !== historyQuery(chosenNow);
+    $("s-graphs").className = stale ? "stale" : "";
+    renderHistoryNote(series);
+    renderGraphs(series);
+    renderStats(series);
+  }
+  function renderHistoryNote(series) {
+    var note = "";
+    if (histFailed) note = "The history could not be loaded. " + (hist ? "Showing the last data received." : "");
+    else if (hist && hist.to !== null) {
+      note = (range === "all" ? "From " + timeText(hist.from, hist.to - hist.from) + " to " : "Up to ") + clock(hist.to) + " UTC, the newest reading on the blockchain.";
+      if (series.some(function (x) { return x.thinned; })) note += " Long lines are thinned; lows and highs are kept.";
+    }
+    $("s-note").textContent = note;
+  }
+
+  // ------------------------------------------------------------------ sensors tab: the graphs, one for each unit
+  var hovering = false, graphs = [], hoverTime = null;
+  function unitGroups(series) {
+    var groups = [];
+    series.forEach(function (x) {
+      var group = groups.filter(function (g) { return g.unit === x.unit; })[0];
+      if (!group) { group = {unit: x.unit, series: []}; groups.push(group); }
+      group.series.push(x);
+    });
+    return groups;
+  }
+  // the different normal ranges of a graph: one entry for each kind
+  function normalRanges(group) {
+    var out = [], seen = {};
+    group.series.forEach(function (x) { if (!seen[x.kind]) { seen[x.kind] = true; out.push({kind: x.kind, low: x.normal[0], high: x.normal[1]}); } });
+    return out;
+  }
+  function oneBand(ranges) { return ranges.every(function (r) { return r.low === ranges[0].low && r.high === ranges[0].high; }); }
+  function graphCard(group, height) {
+    var ranges = normalRanges(group), one = group.series.length === 1, unit = group.unit;
+    var title = (one ? group.series[0].sensor + " " : "") + ranges.map(function (r) { return kindName(r.kind); }).join(", ") + " (" + unit + ")";
+    var legend = one ? "" : "<span class=\"g-legend\">" + group.series.map(function (x) {
+      return "<span class=\"" + colourClass(x) + "\"><i class=\"key\"></i>" + esc(x.sensor) + " " + esc(kindName(x.kind)) + "</span>";
+    }).join("") + "</span>";
+    var normal = oneBand(ranges) ? "Shaded: normal range " + ranges[0].low + " to " + ranges[0].high + " " + unit :
+      "Dashed lines: normal ranges, " + ranges.map(function (r) { return kindName(r.kind) + " " + r.low + " to " + r.high + " " + unit; }).join("; ");
+    return "<div class=\"box g-card\"><div class=\"g-head " + (one ? colourClass(group.series[0]) : "") + "\"><b>" + (one ? "<i class=\"key\"></i>" : "") + esc(title.charAt(0).toUpperCase() + title.slice(1)) +
+      "</b>" + legend + "</div><div class=\"g-note\">" + esc(normal) + "</div>" +
+      "<svg class=\"g\" height=\"" + height + "\" tabindex=\"0\" role=\"img\" aria-label=\"" + esc(title) + " over time; the arrow keys show the values\"></svg></div>";
+  }
+  // round limits and steps for the value axis
+  function valueScale(low, high) {
+    var pad = (high - low) * 0.06 || Math.max(Math.abs(high) * 0.05, 1);
+    var raw = (high - low || 2 * pad) / 5, magnitude = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), f = raw / magnitude;
+    var step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * magnitude;
+    return {low: Math.floor((low - pad) / step) * step, high: Math.ceil((high + pad) / step) * step, step: step,
+            decimals: Math.max(0, -Math.floor(Math.log(step) / Math.LN10 + 1e-9))};
+  }
+  // a time on the axis: with seconds for short ranges, with the date for ranges longer than a day
+  function timeText(t, span) {
+    if (span > 86400) return new Date(t * 1000).toISOString().slice(5, 10) + " " + clock(t).slice(0, 5);
+    return span > 600 ? clock(t).slice(0, 5) : clock(t);
+  }
+  function graphValues(group) {
+    var values = [];
+    group.series.forEach(function (x) {
+      values.push(x.normal[0], x.normal[1]);
+      x.segments.forEach(function (segment) { segment.forEach(function (p) { values.push(p[1]); }); });
+    });
+    return values;
+  }
+  // may the lines of this graph be named at their right ends?
+  function namesLines(group, width) { return group.series.length > 1 && group.series.length <= END_LABELS_MAX && width >= END_LABELS_MIN_WIDTH; }
+  // The names at the right end of the lines: only for a few lines that end there and do not crowd each other.
+  function endLabels(group, geo) {
+    if (!namesLines(group, geo.width)) return [];
+    var labels = [];
+    group.series.forEach(function (x) {
+      var segment = x.segments[x.segments.length - 1];
+      if (!segment) return;
+      var p = segment[segment.length - 1];
+      if (geo.to - p[0] <= (geo.to - geo.from) * 0.02) labels.push({series: x, x: geo.x(p[0]), y: geo.y(p[1])});
+    });
+    labels.sort(function (a, b) { return a.y - b.y; });
+    var crowded = labels.some(function (l, i) { return i > 0 && l.y - labels[i - 1].y < END_LABEL_GAP; });
+    return crowded ? [] : labels;
+  }
+  function axisSvg(geo, scale) {
+    var out = [], right = geo.width - geo.right, bottom = geo.height - GRAPH.bottom;
+    for (var v = scale.low; v <= scale.high + scale.step / 2; v += scale.step) {
+      var y = geo.y(v).toFixed(1);
+      out.push("<line class=\"grid\" x1=\"" + GRAPH.left + "\" x2=\"" + right + "\" y1=\"" + y + "\" y2=\"" + y + "\"/>" +
+        "<text x=\"" + (GRAPH.left - 6) + "\" y=\"" + (+y + 4) + "\" text-anchor=\"end\">" + v.toFixed(scale.decimals) + "</text>");
+    }
+    var span = geo.to - geo.from, room = Math.max(2, Math.floor((right - GRAPH.left) / PIXELS_PER_TIME_TICK));
+    var step = TIME_STEPS.filter(function (t) { return span / t <= room; })[0] || TIME_STEPS[TIME_STEPS.length - 1];
+    for (var t = Math.ceil(geo.from / step) * step; t <= geo.to; t += step) {
+      var x = geo.x(t), anchor = x < GRAPH.left + 28 ? "start" : x > right - 28 ? "end" : "middle";
+      out.push("<text x=\"" + x.toFixed(1) + "\" y=\"" + (bottom + 16) + "\" text-anchor=\"" + anchor + "\">" + timeText(t, step < 60 ? 0 : span) + "</text>");
+    }
+    return out.join("");
+  }
+  // the normal range: a shaded band when all lines share it, else dashed lines at the limits of each kind
+  function normalSvg(group, geo) {
+    var ranges = normalRanges(group), right = geo.width - geo.right;
+    if (oneBand(ranges)) {
+      var top = geo.y(ranges[0].high);
+      return "<rect class=\"normal-band\" x=\"" + GRAPH.left + "\" y=\"" + top.toFixed(1) + "\" width=\"" + (right - GRAPH.left) + "\" height=\"" + (geo.y(ranges[0].low) - top).toFixed(1) + "\"/>";
+    }
+    return ranges.map(function (r) {
+      return [r.low, r.high].map(function (v) {
+        var y = geo.y(v).toFixed(1);
+        return "<line class=\"limit\" x1=\"" + GRAPH.left + "\" x2=\"" + right + "\" y1=\"" + y + "\" y2=\"" + y + "\"/>";
+      }).join("");
+    }).join("");
+  }
+  // the names of the dashed lines (drawn above the readings); each kind has its own column, so they do not overlap
+  function limitNamesSvg(group, geo) {
+    var ranges = normalRanges(group);
+    if (oneBand(ranges)) return "";
+    var column = Math.min(LIMIT_NAME_WIDTH, (geo.width - geo.right - GRAPH.left) / ranges.length);
+    return ranges.map(function (r, i) {
+      return [[r.low, "min"], [r.high, "max"]].map(function (limit) {
+        return "<text class=\"limit-name\" x=\"" + (GRAPH.left + 4 + i * column).toFixed(1) + "\" y=\"" + (geo.y(limit[0]) - 3).toFixed(1) + "\">" +
+          esc(kindName(r.kind)) + " " + limit[1] + "</text>";
+      }).join("");
+    }).join("");
+  }
+  function lineSvg(x, geo) {
+    return "<g class=\"" + colourClass(x) + "\">" + x.segments.map(function (segment) {
+      if (segment.length === 1) return "<circle class=\"pt\" cx=\"" + geo.x(segment[0][0]).toFixed(1) + "\" cy=\"" + geo.y(segment[0][1]).toFixed(1) + "\" r=\"4\"/>";
+      return "<path class=\"ln\" d=\"" + segment.map(function (p, i) { return (i ? "L" : "M") + geo.x(p[0]).toFixed(1) + " " + geo.y(p[1]).toFixed(1); }).join(" ") + "\"/>";
+    }).join("") + "</g>";
+  }
+  // right = the right margin, the same for all graphs: they share the time axis
+  function drawGraph(svg, group, right) {
+    var width = Math.max(GRAPH.minWidth, Math.round(svg.clientWidth)), height = +svg.getAttribute("height");
+    var values = graphValues(group), scale = valueScale(Math.min.apply(null, values), Math.max.apply(null, values));
+    var from = hist.from, to = hist.to > hist.from ? hist.to : hist.from + 1;
+    var geo = {svg: svg, series: group.series, width: width, height: height, from: from, to: to, right: right};
+    geo.x = function (t) { return GRAPH.left + (t - from) / (to - from) * (width - GRAPH.left - geo.right); };
+    geo.y = function (v) { return GRAPH.top + (scale.high - v) / (scale.high - scale.low) * (height - GRAPH.top - GRAPH.bottom); };
+    var labels = endLabels(group, geo);
+    var empty = group.series.every(function (x) { return !x.segments.length; });
+    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+    svg.innerHTML = normalSvg(group, geo) + axisSvg(geo, scale) + group.series.map(function (x) { return lineSvg(x, geo); }).join("") +
+      limitNamesSvg(group, geo) +
+      labels.map(function (l) {
+        return "<g class=\"" + colourClass(l.series) + "\"><circle class=\"pt\" cx=\"" + l.x.toFixed(1) + "\" cy=\"" + l.y.toFixed(1) + "\" r=\"5\"/></g>" +
+          "<text class=\"end-label\" x=\"" + (l.x + 9).toFixed(1) + "\" y=\"" + (l.y + 4).toFixed(1) + "\">" + esc(l.series.sensor) + "</text>";
+      }).join("") +
+      (empty ? "<text x=\"" + (width / 2) + "\" y=\"" + (height / 2) + "\" text-anchor=\"middle\">No readings in this range.</text>" : "") +
+      "<g class=\"hover\"></g>";
+    return geo;
+  }
+  function renderGraphs(series) {
+    graphs = [];
+    if (!series.length || hist.to === null) {
+      $("s-graphs").innerHTML = "<div class=\"empty\">" + (histFailed ? "No graph: the history could not be loaded." : hist || !chosenNow.some(Boolean) ? "Waiting for sensor readings on the chain." : "Loading ...") + "</div>";
+      return;
+    }
+    var groups = unitGroups(series);
+    var height = Math.round(Math.max(GRAPH.minHeight, Math.min(GRAPH.maxHeight, (window.innerHeight - GRAPH.aroundAll) / groups.length - GRAPH.aroundEach)));
+    var box = $("s-graphs"), focused = Array.prototype.indexOf.call(box.querySelectorAll("svg.g"), document.activeElement);
+    box.innerHTML = groups.map(function (group) { return graphCard(group, height); }).join("");
+    var svgs = box.querySelectorAll("svg.g");
+    var named = groups.some(function (group, i) { return namesLines(group, svgs[i].clientWidth); });
+    graphs = groups.map(function (group, i) { return drawGraph(svgs[i], group, named ? GRAPH.labelRight : GRAPH.right); });
+    if (focused >= 0 && svgs[focused]) svgs[focused].focus({preventScroll: true});
+  }
+
+  // ---- the readout under the mouse: a line through all graphs at one time, and every selected sensor's value there
+  // the reading of a series at (or next to) time t; null when the line has a pause there
+  function readingAt(x, t, edge) {
+    var best = null;
+    x.segments.forEach(function (segment) {
+      if (t < segment[0][0] - edge || t > segment[segment.length - 1][0] + edge) return;
+      var low = 0, high = segment.length - 1;
+      while (high - low > 1) { var mid = (low + high) >> 1; if (segment[mid][0] < t) low = mid; else high = mid; }
+      var p = Math.abs(segment[low][0] - t) <= Math.abs(segment[high][0] - t) ? segment[low] : segment[high];
+      if (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+    });
+    return best;
+  }
+  function showReadout(t, clientX, clientY) {
+    if (!graphs.length) return;
+    hovering = true; hoverTime = t;
+    var rows = [], span = graphs[0].to - graphs[0].from, edge = Math.max(HOVER_EDGE_MIN_S, span * HOVER_EDGE);
+    graphs.forEach(function (geo) {
+      var cx = geo.x(t).toFixed(1);
+      var marks = "<line class=\"cross\" x1=\"" + cx + "\" x2=\"" + cx + "\" y1=\"" + GRAPH.top + "\" y2=\"" + (geo.height - GRAPH.bottom) + "\"/>";
+      geo.series.forEach(function (x) {
+        var p = readingAt(x, t, edge);
+        if (p) marks += "<g class=\"" + colourClass(x) + "\"><circle class=\"pt\" cx=\"" + geo.x(p[0]).toFixed(1) + "\" cy=\"" + geo.y(p[1]).toFixed(1) + "\" r=\"5\"/></g>";
+        rows.push("<tr class=\"" + colourClass(x) + "\"><td><i class=\"key\"></i>" + esc(x.sensor) + " <span class=\"muted\">" + esc(kindName(x.kind)) + "</span></td><td>" +
+          (p ? "<b>" + p[1].toFixed(x.digits) + "</b> " + esc(x.unit) + "</td><td class=\"muted\">" + clock(p[0]) : "<span class=\"muted\">no reading</span></td><td>") + "</td></tr>");
       });
-      out.push("</div>");
+      geo.svg.querySelector(".hover").innerHTML = marks;
     });
-    $("groups").innerHTML = out.length ? out.join("") : "<div class=\"empty\">No sensor readings on the chain yet.</div>";
+    var tip = $("s-tip");
+    tip.innerHTML = "<div class=\"muted\">" + dateclock(Math.round(t)) + " UTC</div><table>" + rows.join("") + "</table>";
+    tip.style.display = "block";
+    var left = clientX + 16;
+    if (left + tip.offsetWidth > window.innerWidth - 8) left = clientX - 16 - tip.offsetWidth;
+    tip.style.left = Math.max(8, left) + "px";
+    tip.style.top = Math.max(8, Math.min(clientY + 14, window.innerHeight - tip.offsetHeight - 8)) + "px";
+  }
+  function hideReadout() {
+    if (!hovering) return;
+    hovering = false; hoverTime = null;
+    $("s-tip").style.display = "none";
+    graphs.forEach(function (geo) { geo.svg.querySelector(".hover").innerHTML = ""; });
+    drawHistory();
+  }
+  function graphOf(element) {
+    var svg = element.closest ? element.closest("svg.g") : null;
+    return graphs.filter(function (geo) { return geo.svg === svg; })[0] || null;
+  }
+  function pointerReadout(target, clientX, clientY) {
+    var geo = graphOf(target);
+    if (!geo) return;
+    var rect = geo.svg.getBoundingClientRect();
+    var share = (clientX - rect.left - GRAPH.left) / (geo.width - GRAPH.left - geo.right);
+    showReadout(geo.from + Math.max(0, Math.min(1, share)) * (geo.to - geo.from), clientX, clientY);
+  }
+  function keyReadout(e) {
+    var geo = graphOf(e.target);
+    if (!geo) return;
+    if (e.key === "Escape") { hideReadout(); return; }
+    var move = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+    if (!move) return;
+    e.preventDefault();
+    var t = hoverTime === null ? geo.to : hoverTime + move * (geo.to - geo.from) / HOVER_KEY_STEPS;
+    t = Math.max(geo.from, Math.min(geo.to, t));
+    var rect = geo.svg.getBoundingClientRect();
+    showReadout(t, rect.left + geo.x(t), rect.top + GRAPH.top);
+  }
+
+  // ------------------------------------------------------------------ sensors tab: the statistics table
+  function valueCell(x, v, decimals) { return v === null ? "-" : v.toFixed(decimals) + " " + esc(x.unit); }
+  var STAT_ROWS = [
+    {label: "Readings", cell: function (x, st) { return num(st.count); }},
+    {label: "Average", cell: function (x, st) { return "<b>" + valueCell(x, st.average, x.digits + 1) + "</b>"; }},
+    {label: "Minimum", cell: function (x, st) { return valueCell(x, st.min, x.digits); }},
+    {label: "Maximum", cell: function (x, st) { return valueCell(x, st.max, x.digits); }},
+    {label: "Change over the range", cell: function (x, st) { return (st.change > 0 ? "+" : "") + valueCell(x, st.change, x.digits); }},
+    {label: "Outside the normal range", cell: function (x, st) {
+      return dur(st.outside_s) + "<small>normal " + x.normal[0] + " to " + x.normal[1] + " " + esc(x.unit) + "</small>"; }},
+    {label: "Time with data", cell: function (x, st) { return dur(st.covered_s); }},
+    {label: "Missing readings", cell: function (x, st) {
+      return (st.missing === null ? "-" : num(st.missing)) +
+        (st.restarts ? "<small>" + st.restarts + (st.restarts === 1 ? " restart" : " restarts") + " not counted</small>" : ""); }},
+    {label: "Soil below 20 %", only: "dry_s", cell: function (x, st) { return st.dry_s === null ? "-" : dur(st.dry_s); }},
+    {label: "Energy", only: "energy_kwh", cell: function (x, st) { return st.energy_kwh === null ? "-" : "<b>" + st.energy_kwh.toFixed(2) + " kWh</b>"; }}
+  ];
+  function renderStats(series) {
+    $("s-statbox").style.display = series.length ? "" : "none";
+    if (!series.length) return;
+    var head = "<tr><th></th>" + series.map(function (x) {
+      return "<th class=\"num " + colourClass(x) + "\"><i class=\"key\"></i>" + esc(x.sensor) + "<small>" + esc(kindName(x.kind)) + "</small></th>";
+    }).join("") + "</tr>";
+    var rows = STAT_ROWS.filter(function (row) {
+      return !row.only || series.some(function (x) { return x.stats[row.only] !== null; });
+    }).map(function (row) {
+      return "<tr><td>" + row.label + "</td>" + series.map(function (x) {
+        return "<td class=\"num\">" + (x.stats.count ? row.cell(x, x.stats) : "-") + "</td>";
+      }).join("") + "</tr>";
+    }).join("");
+    setHtml("s-stats", head + rows);
+    $("s-explain").textContent = "Computed from every reading of the range, not only from the drawn points. A pause longer than " + hist.gap_s +
+      " s counts neither as time nor as energy. Missing readings are holes in the sensor's own numbering; the new numbering after a sensor restart is not counted.";
   }
 
   // ------------------------------------------------------------------ trust tab
-  function statusCell(b, fd) {
-    if (b.status === "rolled back") return badge("b-bad", "Rolled back", "this batch was removed by a chain reorganisation");
-    var w = b.warnings.map(function (x) { return badge("b-bad", x); }).join("");
-    if (b.status === "final") return badge("b-ok", "✔ Final", fd + " blocks on top: cannot be changed any more") + w;
-    return badge("b-info", "Settling " + (b.depth === null ? "?" : b.depth) + " / " + fd, "in a block; fewer than " + fd + " blocks on top, a rare rollback could still move it") + w;
+  var holdRecords = false;    // true while the mouse is on the list: it does not move under the pointer
+  var check = null;           // the record being checked: {txid, who, time, loading, failed, answer, edited}
+  var checkRows = {};         // txid -> {who, time} of the records in the list
+  function safetyText(s) {
+    var c = s.counts, fd = s.final_depth, waiting = c.batches - c.final - c.rolled_back, spb = s.seconds_per_block, about = "";
+    if (spb) {
+      var seconds = fd * spb, minutes = Math.round(seconds / 60);
+      about = ", about " + (seconds < 90 ? Math.round(seconds) + " seconds" : minutes + " minutes");
+    }
+    $("t-line").innerHTML = "<b>Final: " + num(c.final) + ".</b> Waiting: " + num(waiting) + (waiting === 1 ? " record" : " records") +
+      (waiting ? " (normal: each needs " + fd + " more blocks" + about + ")" : "") + ".";
+    $("t-explain").textContent = waiting ? "The " + fd + " counts blocks, the " + num(waiting) + " counts records. New records keep arriving while older ones wait, " +
+      "so far more than " + fd + " records can be waiting at the same time." : "";
+    $("t-back").textContent = c.rolled_back ? "Rolled back: " + num(c.rolled_back) + (c.rolled_back === 1 ? " record was" : " records were") +
+      " removed again by a chain reorganisation." : "";
+    $("t-bar").style.width = (c.batches ? Math.round(c.final / c.batches * 100) : 0) + "%";
+  }
+  // what is wrong with a record, as badges; empty when nothing is wrong
+  function recordProblem(b) {
+    var out = b.status === "rolled back" ? badge("b-bad", "Rolled back", "this record was removed by a chain reorganisation") : "";
+    return out + b.warnings.map(function (x) { return badge("b-bad", x); }).join("");
+  }
+  function renderRecordList(s) {
+    if (holdRecords && $("records-trust").querySelector("tr[data-tx]")) return;      // (an empty list is filled anyway)
+    var labels = {};
+    buildSites(s).forEach(function (site) { if (site.id) labels[site.id] = siteLabel(site); });
+    var list = s.batches.slice(0, TRUST_RECORDS), wrong = list.some(recordProblem);     // a Status column only then
+    checkRows = {};
+    setHtml("records-head", "<tr><th>Arrived (UTC)</th><th>Site</th><th class=\"num hide-narrow\">Readings</th>" + (wrong ? "<th>Status</th>" : "") + "<th></th></tr>");
+    setHtml("records-trust", list.map(function (b) {
+      var who = labels[b.signer_name] || b.signer_name || UNKNOWN_SIGNER, time = clock(s.server_time - b.seen_age);
+      checkRows[b.txid] = {who: who, time: time};
+      return "<tr data-tx=\"" + esc(b.txid) + "\"><td>" + time + "</td><td><b>" + esc(who) + "</b></td><td class=\"num hide-narrow\">" + b.readings + "</td>" +
+        (wrong ? "<td>" + recordProblem(b) + "</td>" : "") + "<td class=\"num\"><button type=\"button\" class=\"btn\" data-tx=\"" + esc(b.txid) + "\">Check</button></td></tr>";
+    }).join("") || "<tr><td colspan=\"5\" class=\"empty\">No records on the chain yet.</td></tr>");
+    markPickedRecord();
+  }
+  function markPickedRecord() {
+    Array.prototype.forEach.call($("records-trust").querySelectorAll("tr[data-tx]"), function (row) {
+      row.className = check && row.getAttribute("data-tx") === check.txid ? "picked" : "";
+    });
   }
   function renderTrust(s) {
     var rows = s.gateways.map(function (g) {
@@ -560,27 +1138,88 @@
     var r = s.registry || {};
     $("reginfo").textContent = r.known ? "The list on the chain has " + r.size + (r.size === 1 ? " entry" : " entries") + " (read " + dur(r.age) + " ago)." :
       "The list could not be read from the chain" + (r.error ? " (" + r.error + ")" : "") + ".";
-    var c = s.counts, settling = c.batches - c.final - c.rolled_back;
-    $("t-final").textContent = c.final; $("t-settling").textContent = settling; $("t-back").textContent = c.rolled_back;
-    $("t-bar").style.width = (c.batches ? Math.round(c.final / c.batches * 100) : 0) + "%";
-    var out = [];
-    s.batches.slice(0, 8).forEach(function (b) {
-      var who = b.signer_name ? esc(b.signer_name) : "unknown signer";
-      var open = !!openTx[b.txid];
-      out.push("<tr><td>" + dur(b.seen_age) + " ago</td><td><b>" + who + "</b></td><td class=\"num\">" + b.readings + "</td><td>" + statusCell(b, s.final_depth) +
-        "</td><td class=\"num\"><button class=\"verify\" data-tx=\"" + esc(b.txid) + "\">" + (open ? "Hide" : "Verify") + "</button></td></tr>");
-      if (open) {
-        out.push("<tr class=\"detail\"><td colspan=\"5\"><dl>" +
-          "<dt>Transaction</dt><dd class=\"mono\">" + esc(b.txid) + "</dd>" +
-          "<dt>In block</dt><dd>" + (b.block === null || b.block === undefined ? "-" : b.block) + (b.estimate ? " (estimated)" : "") + ", " +
-            (b.depth === null ? "?" : b.depth) + " blocks on top</dd>" +
-          "<dt>Fingerprint of the data</dt><dd class=\"mono\">" + esc(b.hash) + "</dd>" +
-          "<dt>Signed by</dt><dd>" + who + " <span class=\"mono muted\">" + esc(short(b.signer, 20)) + "</span></dd>" +
-          "<dt>What it proves</dt><dd>These " + b.readings + " readings were written to the blockchain by an approved gateway (receipt no. " +
-            (b.receipts === null || b.receipts === undefined ? "-" : b.receipts) + "). Changing a single value would change the fingerprint.</dd></dl></td></tr>");
-      }
-    });
-    $("batches-trust").innerHTML = out.length ? out.join("") : "<tr><td colspan=\"5\" class=\"empty\">No batches on the chain yet.</td></tr>";
+    safetyText(s);
+    renderRecordList(s);
+  }
+
+  // ---- the check of one record. The panel is drawn only when a check changes, never by the 2 s refresh.
+  function startCheck(txid) {
+    var row = checkRows[txid] || {who: "", time: ""};
+    var mine = {txid: txid, who: row.who, time: row.time, loading: true, failed: false, answer: null, edited: null};
+    check = mine;
+    markPickedRecord(); renderCheck();
+    var req = new XMLHttpRequest();
+    req.open("GET", "/api/check?txid=" + encodeURIComponent(txid));
+    req.timeout = CHECK_TIMEOUT_MS;
+    function done(answer) {
+      if (check !== mine) return;         // another record was picked in the meantime
+      mine.loading = false; mine.answer = answer; mine.failed = !answer;
+      renderCheck();
+    }
+    req.onload = function () {
+      var answer = null;
+      try { if (req.status === 200) answer = JSON.parse(req.responseText); } catch (e) { answer = null; }
+      done(answer);
+    };
+    req.onerror = req.ontimeout = function () { done(null); };
+    req.send();
+  }
+  function verdict(kind, icon, text) { return "<div class=\"verdict " + kind + "\">" + icon + "<span>" + esc(text) + "</span></div>"; }
+  function checkButton(action, text, disabled) {
+    return "<button type=\"button\" class=\"btn\" data-action=\"" + action + "\"" + (disabled ? " disabled" : "") + ">" + text + "</button>";
+  }
+  // one side that could not be read: nothing is compared
+  function unavailableHtml(answer) {
+    function line(name, side) {
+      return "<p><b>" + name + ":</b> " + (side.ok ? "read, " + side.readings.length + " readings." : "not available: " + esc(side.error) + ".") + "</p>";
+    }
+    return verdict("unknown", INFO_ICON, "This record cannot be checked now") + line("Gateway's copy", answer.copy) + line("Blockchain", answer.chain) +
+      "<div class=\"check-buttons\">" + checkButton("again", "Check again") + "</div>";
+  }
+  function fingerprintHtml(answer, edited) {
+    if (edited) return "<p class=\"fine-print\">Fingerprints are shown only for the unchanged copy.</p>";
+    var same = answer.copy.sha256 === answer.chain.sha256;
+    return "<p class=\"fine-print\">Fingerprint (sha256) of the copy file " + esc(answer.copy.file) + ":<br><span class=\"mono\">" + esc(answer.copy.sha256) +
+      "</span><br>of the data read from the blockchain:<br><span class=\"mono\">" + esc(answer.chain.sha256) + "</span><br>" +
+      (same ? "The two are the same." : "The two differ: the file is not byte for byte what is on the blockchain.") + "</p>";
+  }
+  function comparedHtml(answer, edited) {
+    var result = compareRecords(answer.chain, edited || answer.copy);
+    var text = result.matched + " of " + result.total + " readings match the blockchain";
+    if (result.extra) text += ", and the copy has " + result.extra + " more";
+    else if (!result.ok && result.matched === result.total) text += ", but the record's header differs";
+    var out = edited ? "<p class=\"edited-note\">You changed one value of the copy, in this browser only. The file on disk and the blockchain are not changed.</p>" : "";
+    out += verdict(result.ok ? "good" : "bad", result.ok ? CHECK_ICON : CROSS_ICON, text);
+    if (!result.ok) {
+      var lines = result.differences.slice(0, MAX_DIFFERENCES).map(function (d) { return "<li>" + esc(differenceText(d)) + "</li>"; });
+      if (result.differences.length > MAX_DIFFERENCES) lines.push("<li>and " + (result.differences.length - MAX_DIFFERENCES) + " more differences</li>");
+      out += "<ul class=\"diffs\">" + lines.join("") + "</ul>";
+    }
+    out += "<div class=\"check-buttons\">" + checkButton("change", "Change one value in the copy", !!edited || !answer.copy.readings.length) +
+      checkButton("reset", "Reset", !edited) + checkButton("again", "Check again") + "</div>";
+    return out + fingerprintHtml(answer, edited);
+  }
+  function renderCheck() {
+    var out;
+    if (!check) {
+      out = "<p class=\"check-title\">Check a record</p><p>Anyone who can open a file can change a normal copy of the data, and nothing shows it. " +
+        "Press <b>Check</b> next to a record: the copy that the gateway kept is compared with the same record on the blockchain.</p>";
+    } else {
+      out = "<p class=\"check-title\">Record of " + esc(check.who) + (check.time ? ", arrived " + esc(check.time) + " UTC" : "") + "</p>" +
+        "<p class=\"fine-print\">Transaction <span class=\"mono\">" + esc(check.txid) + "</span></p>";
+      if (check.loading) out += "<p>Reading the gateway's copy and the blockchain ...</p>";
+      else if (check.failed) out += verdict("unknown", INFO_ICON, "The check did not work: the server does not answer") +
+        "<div class=\"check-buttons\">" + checkButton("again", "Check again") + "</div>";
+      else if (!check.answer.copy.ok || !check.answer.chain.ok) out += unavailableHtml(check.answer);
+      else out += comparedHtml(check.answer, check.edited);
+    }
+    $("check-panel").innerHTML = out + "<p class=\"checked-what\">Checked: the gateway's copy against the blockchain. This does not prove that the sensor measured right.</p>";
+  }
+  function checkAction(action) {
+    if (!check) return;
+    if (action === "again") { startCheck(check.txid); return; }
+    check.edited = action === "change" ? changeOneValue(check.answer.copy, EDIT_STEP) : null;
+    renderCheck();
   }
 
   // ------------------------------------------------------------------ details tab
@@ -590,7 +1229,7 @@
       ["Chain tip", t ? "block " + t.block + " (slot " + t.slot + ")" : "unknown" + (s.tip_error ? " - node not reachable" : "")],
       ["Indexer (Kupo)", k.ok ? "ok, slot " + esc((k.health || {}).checkpoint) : "unreachable: " + esc(k.error)],
       ["Server time (UTC)", dateclock(s.server_time)],
-      ["Batches / readings", c.batches + " / " + c.readings + " (" + c.final + " batches final)"],
+      ["Batches / readings", c.batches + " / " + c.readings],
       ["Registry on the chain", r.known ? r.size + " approved keys" : "unknown" + (r.error ? ": " + esc(r.error) : "")]
     ];
     $("sysinfo").innerHTML = rows.map(function (x) { return "<tr><td class=\"muted\" style=\"width:220px\">" + x[0] + "</td><td>" + x[1] + "</td></tr>"; }).join("");
@@ -600,10 +1239,9 @@
       if (b.status === "rolled back") depthCell = badge("b-bad", "rolled back");
       else {
         var pct = b.progress === null ? 0 : Math.round(b.progress * 100);
-        var word = b.status === "final" ? badge("b-ok", "final") : badge("b-info", "not final yet");
         depthCell = "<span class=\"bar\"><i class=\"" + (b.status === "final" ? "final" : "") + "\" style=\"width:" + pct + "%\"></i></span>" +
-          (b.depth === null ? "?" : b.depth) + " / " + s.final_depth + " " + word +
-          (b.estimate ? badge("b-warn", "estimate", "the server started after this batch was written: depth calculated from the slot number") : "") +
+          (b.depth === null ? "?" : b.depth) + " / " + s.final_depth + " " +
+          (b.estimate ? "<span class=\"muted small\" title=\"the server started after this batch was written: depth calculated from the slot number\">(estimated)</span> " : "") +
           (b.reorgs ? badge("b-warn", "moved " + b.reorgs + "x") : "");
       }
       var who = b.signer_name ? "<b>" + esc(b.signer_name) + "</b>" : "<span class=\"mono\">" + esc(short(b.signer, 14)) + "</span>";
@@ -615,6 +1253,8 @@
     });
     $("batches").innerHTML = out.length ? out.join("") : "<tr><td colspan=\"8\" class=\"empty\">No batches on the chain yet.</td></tr>";
     var more = c.batches - list.length;
+    $("d-totals").textContent = "Final: " + num(c.final) + ". Waiting: " + num(c.batches - c.final - c.rolled_back) +
+      (c.rolled_back ? ". Rolled back: " + num(c.rolled_back) : "") + ".";
     $("olderfinal").textContent = more > 0 ? more + " older batches are not listed." : "";
     $("gateways").innerHTML = s.gateways.map(function (g) {
       return "<tr><td>" + (g.name ? "<b>" + esc(g.name) + "</b>" : badge("b-warn", "unknown signer")) + "</td>" +
@@ -630,10 +1270,11 @@
   function percentOf(value, from, to) { return Math.max(0, Math.min(100, (value - from) / (to - from) * 100)); }
   // set the html of an element only when it changed: the page redraws every 2 s, and this keeps it from flickering
   var shownHtml = {};
-  function setHtml(id, html) {
-    if (shownHtml[id] === html) return;
+  function setHtml(id, html) {            // true when the element was written
+    if (shownHtml[id] === html) return false;
     shownHtml[id] = html;
     $(id).innerHTML = html;
+    return true;
   }
   function sectorClass(name) { return SECTOR_CLASS[name] || "other"; }
 
@@ -842,20 +1483,16 @@
     }).join("") || "<tr><td colspan=\"6\" class=\"empty\">No sites yet.</td></tr>");
   }
 
-  // ---- the newest batches: time, site, number of readings, Pending (in a block) or Permanent (final)
-  function recordStatus(b) {
-    if (b.status === "final") return "<span class=\"pill b-ok\">" + CHECK_ICON + "Permanent</span>";
-    if (b.status === "rolled back") return "<span class=\"pill b-bad\">Rolled back</span>";
-    return "<span class=\"pill b-info\">Pending</span>";
-  }
+  // ---- the newest records on the chain: time, site, number of readings (a rolled back record is not on the chain)
   function renderRecords(s, sites) {
     var labels = {};
     sites.forEach(function (site) { if (site.id) labels[site.id] = siteLabel(site); });
-    var newest = s.batches.slice().sort(function (a, b) { return (a.seen_age === null ? Infinity : a.seen_age) - (b.seen_age === null ? Infinity : b.seen_age); }).slice(0, LATEST_RECORDS);
+    var onChain = s.batches.filter(function (b) { return b.status !== "rolled back"; });
+    var newest = onChain.sort(function (a, b) { return (a.seen_age === null ? Infinity : a.seen_age) - (b.seen_age === null ? Infinity : b.seen_age); }).slice(0, LATEST_RECORDS);
     setHtml("ov-records", newest.map(function (b) {
       return "<tr class=\"link\" title=\"Open Details\"><td>" + (b.seen_age === null ? "-" : clock(s.server_time - b.seen_age)) + "</td><td>" + esc(labels[b.signer_name] || b.signer_name || UNKNOWN_SIGNER) +
-        "</td><td class=\"num hide-narrow hide-mid\">" + num(b.readings) + "</td><td>" + recordStatus(b) + "</td></tr>";
-    }).join("") || "<tr><td colspan=\"4\" class=\"empty\">No records yet.</td></tr>");
+        "</td><td class=\"num\">" + num(b.readings) + "</td></tr>";
+    }).join("") || "<tr><td colspan=\"3\" class=\"empty\">No records yet.</td></tr>");
   }
 
   function renderOverview(s) {
@@ -867,99 +1504,6 @@
     renderRecords(s, sites);
   }
   $("ov-records").addEventListener("click", function (e) { if (e.target.closest("tr.link")) showTab("details"); });
-
-  // interactive line chart of one sensor (inline SVG, drawn at its real pixel size)
-  var hovering = false, geom = null;
-  function pickSensor(s) {
-    var x = null;
-    s.sensors.forEach(function (q) { if (q.sensor + "|" + q.kind === selected) x = q; });
-    if (!x && s.sensors.length) { x = s.sensors[0]; selected = x.sensor + "|" + x.kind; }
-    return x;
-  }
-  function renderChart(s) {
-    var box = $("chartbox");
-    var x = pickSensor(s);
-    if (!x || !x.points.length) { box.className = ""; geom = null; return; }
-    box.className = "show";
-    if (hovering) return;                      // do not redraw under the mouse: the graph pauses while you look at it
-    $("charttitle").textContent = x.sensor + " (" + x.kind.replace("_", " ") + ", " + x.unit + ")";
-    var pts = x.points, n = pts.length, lim = s.limits[x.kind] || null;
-    var lo = Infinity, hi = -Infinity, sum = 0;
-    pts.forEach(function (p) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); sum += p[1]; });
-    var dig = (String(pts[0][1]).split(".")[1] || "").length;
-    $("chartnote").textContent = "last " + n + " of " + x.count + " readings, in the order they were measured";
-    $("facts").innerHTML = "<span>latest <b>" + esc(x.text) + " " + esc(x.unit) + "</b></span><span>lowest <b>" + lo.toFixed(dig) +
-      "</b></span><span>average <b>" + (sum / n).toFixed(dig) + "</b></span><span>highest <b>" + hi.toFixed(dig) + "</b></span>";
-    var svg = $("chart"), W = Math.max(320, Math.round(svg.clientWidth)), H = 300, L = 54, R = 14, T = 12, B = 28;
-    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
-    var pad = (hi - lo) * 0.12 || Math.max(Math.abs(hi) * 0.05, 1);
-    var dlo = lo - pad, dhi = hi + pad;
-    var raw = (dhi - dlo) / 4, mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), f = raw / mag;
-    var step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag;
-    dlo = Math.floor(dlo / step) * step; dhi = Math.ceil(dhi / step) * step;
-    // points are spaced evenly in the order of their time (sensor clocks can jump, so a time axis would squash them)
-    function X(k) { return L + (n === 1 ? (W - L - R) / 2 : k / (n - 1) * (W - L - R)); }
-    function Y(v) { return T + (dhi - v) / (dhi - dlo) * (H - T - B); }
-    var out = [], dec = step < 1 ? 2 : (step < 10 ? 1 : 0);
-    for (var v = dlo; v <= dhi + step / 2; v += step) {
-      var y = Y(v);
-      out.push("<line class=\"grid\" x1=\"" + L + "\" x2=\"" + (W - R) + "\" y1=\"" + y.toFixed(1) + "\" y2=\"" + y.toFixed(1) + "\"/>");
-      out.push("<text x=\"" + (L - 6) + "\" y=\"" + (y + 4).toFixed(1) + "\" text-anchor=\"end\">" + v.toFixed(dec) + "</text>");
-    }
-    if (lim) lim.forEach(function (v) {
-      if (v < dlo || v > dhi) return;
-      var y = Y(v).toFixed(1);
-      out.push("<line class=\"lim\" x1=\"" + L + "\" x2=\"" + (W - R) + "\" y1=\"" + y + "\" y2=\"" + y + "\"/>");
-    });
-    for (var j = 0; j <= 4; j++) {
-      var k = Math.round((n - 1) * j / 4);
-      out.push("<text x=\"" + X(k).toFixed(1) + "\" y=\"" + (H - 8) + "\" text-anchor=\"" + (j === 0 ? "start" : j === 4 ? "end" : "middle") + "\">" + clock(pts[k][0]) + "</text>");
-    }
-    out.push("<path class=\"ln\" d=\"" + pts.map(function (p, k) { return (k ? "L" : "M") + X(k).toFixed(1) + " " + Y(p[1]).toFixed(1); }).join(" ") + "\"/>");
-    var every = Math.max(1, Math.ceil(n / 60));
-    pts.forEach(function (p, k) {
-      if (p[2] || k % every === 0 || k === n - 1)
-        out.push("<circle class=\"dot" + (p[2] ? " oor" : "") + "\" cx=\"" + X(k).toFixed(1) + "\" cy=\"" + Y(p[1]).toFixed(1) + "\" r=\"" + (p[2] ? 4 : 2.5) + "\"/>");
-    });
-    out.push("<g id=\"hov\"></g>");
-    svg.innerHTML = out.join("");
-    geom = {x: x, pts: pts, n: n, W: W, H: H, L: L, R: R, T: T, B: B, X: X, Y: Y, dig: dig};
-  }
-
-  function hoverAt(clientX) {
-    if (!geom) return;
-    var svg = $("chart"), rect = svg.getBoundingClientRect(), g = geom;
-    var mx = clientX - rect.left;
-    var k = g.n === 1 ? 0 : Math.round((mx - g.L) / (g.W - g.L - g.R) * (g.n - 1));
-    k = Math.max(0, Math.min(g.n - 1, k));
-    var p = g.pts[k], cx = g.X(k), cy = g.Y(p[1]);
-    hovering = true;
-    $("hov").innerHTML = "<line class=\"cross\" x1=\"" + cx.toFixed(1) + "\" x2=\"" + cx.toFixed(1) + "\" y1=\"" + g.T + "\" y2=\"" + (g.H - g.B) + "\"/>" +
-      "<circle class=\"hdot" + (p[2] ? " oor" : "") + "\" cx=\"" + cx.toFixed(1) + "\" cy=\"" + cy.toFixed(1) + "\" r=\"5\"/>";
-    var tip = $("tip2");
-    tip.innerHTML = "<b>" + p[1].toFixed(g.dig) + " " + esc(g.x.unit) + "</b>" + (p[2] ? " " + badge("b-bad", "out of range") : "") +
-      "<br><span class=\"muted\">" + dateclock(p[0]) + " UTC (sensor clock)</span><br><span class=\"muted\">reading no. " + p[3] + " of " + esc(g.x.sensor) + "</span>";
-    tip.style.display = "block";
-    var boxRect = $("chartbox").getBoundingClientRect();
-    var left = rect.left - boxRect.left + cx + 14;
-    if (left + tip.offsetWidth > boxRect.width) left = rect.left - boxRect.left + cx - 14 - tip.offsetWidth;
-    tip.style.left = Math.max(0, left) + "px";
-    tip.style.top = (rect.top - boxRect.top + Math.min(cy, g.H - g.B - tip.offsetHeight) + 4 - 20) + "px";
-  }
-  function hoverEnd() {
-    hovering = false;
-    $("tip2").style.display = "none";
-    var h = $("hov"); if (h) h.innerHTML = "";
-    if (last) render(last);
-  }
-  $("chart").addEventListener("mousemove", function (e) { hoverAt(e.clientX); });
-  $("chart").addEventListener("mouseleave", hoverEnd);
-  $("chart").addEventListener("touchmove", function (e) { if (e.touches.length) hoverAt(e.touches[0].clientX); }, {passive: true});
-  $("chart").addEventListener("touchend", hoverEnd);
-  window.addEventListener("resize", function () {
-    if (!last) return;
-    if (!hovering) renderChart(last);
-  });
 
   // ------------------------------------------------------------------ live demo phase (posted by demo.sh)
   function renderPhase(s) {
@@ -991,7 +1535,7 @@
     renderTop(s);
     renderPhase(s);
     if (tab === "overview") renderOverview(s);
-    else if (tab === "sensors") { renderSensors(s); renderChart(s); }
+    else if (tab === "sensors") renderSensors(s);
     else if (tab === "trust") renderTrust(s);
     else renderDetails(s);
     var b = $("banner");
@@ -1002,6 +1546,8 @@
 
   // showTab(t, noRender): show view t; noRender when called from inside render (it is drawing already)
   function showTab(t, noRender) {
+    hideReadout();
+    holdRecords = false;
     tab = t;
     TABS.forEach(function (n) { $("tab-" + n).className = "tab" + (n === t ? " on" : ""); });
     Array.prototype.forEach.call(document.querySelectorAll("nav button"), function (b) { var on = b.getAttribute("data-tab") === t; b.className = on ? "on" : ""; if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
@@ -1010,19 +1556,45 @@
   document.querySelector("nav").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (b) showTab(b.getAttribute("data-tab"));
   });
-  $("groups").addEventListener("click", function (e) {
-    var c = e.target.closest(".card");
-    if (!c) return;
-    selected = c.getAttribute("data-key");
-    try { history.replaceState(null, "", "#" + encodeURIComponent(selected)); } catch (x) {}
-    if (last) { hovering = false; render(last); }
+  $("s-list").addEventListener("click", function (e) {
+    var row = e.target.closest(".pick-row");
+    if (row && last) togglePick(row.getAttribute("data-key"));
   });
-  $("batches-trust").addEventListener("click", function (e) {
-    var b = e.target.closest("button.verify");
+  $("s-ranges").addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b || !last) return;
+    range = b.getAttribute("data-range");
+    saveSelection();
+    render(last);
+  });
+  $("s-graphs").addEventListener("mousemove", function (e) { pointerReadout(e.target, e.clientX, e.clientY); });
+  $("s-graphs").addEventListener("mouseleave", hideReadout);
+  ["touchstart", "touchmove"].forEach(function (name) {
+    $("s-graphs").addEventListener(name, function (e) {
+      if (e.touches.length) pointerReadout(e.target, e.touches[0].clientX, e.touches[0].clientY);
+    }, {passive: true});
+  });
+  $("s-graphs").addEventListener("touchend", hideReadout);
+  $("s-graphs").addEventListener("keydown", keyReadout);
+  $("s-graphs").addEventListener("focusout", hideReadout);
+  document.querySelector(".s-main").addEventListener("scroll", hideReadout);
+  window.addEventListener("resize", function () { hideReadout(); drawHistory(); });
+  window.addEventListener("hashchange", function () {      // somebody typed another selection into the address
+    var typed = readHash(location.hash);
+    picks = typed.picks; range = typed.range || DEFAULT_RANGE;
+    if (picks || typed.range) showTab("sensors");
+  });
+  $("records-box").addEventListener("mouseenter", function () { holdRecords = true; });
+  $("records-box").addEventListener("mouseleave", function () { holdRecords = false; if (last && tab === "trust") renderRecordList(last); });
+  $("records-trust").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-tx]");
     if (!b) return;
-    var id = b.getAttribute("data-tx");
-    if (openTx[id]) delete openTx[id]; else openTx[id] = 1;
-    if (last) render(last);
+    startCheck(b.getAttribute("data-tx"));
+    $("check-panel").scrollIntoView({block: "nearest"});    // on a narrow screen the panel is below the list
+  });
+  $("check-panel").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-action]");
+    if (b) checkAction(b.getAttribute("data-action"));
   });
 
   function tick() {
@@ -1039,6 +1611,7 @@
     req.send();
   }
   showTab(tab);
+  renderCheck();
   tick();
 })();
 </script>

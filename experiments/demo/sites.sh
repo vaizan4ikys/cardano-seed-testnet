@@ -392,11 +392,14 @@ preflight_sites() {
   esac
 }
 
-# start_server: the page server with the site file; only the sites of the file are shown
+# start_server: the page server with the site file; only the sites of the file are shown. --copy-dir = the outboxes of
+# the gateways (every run): "Check" on the page compares their batch files with the chain. The single quotes keep the
+# wildcards for the server, which looks for the folders at every check.
 start_server() {
-  remote start server $VPIPE \
-    "python3 -u server.py --port $PORT --gateways-file sites.json --only-listed --silent-after $SILENT --kupo $KUPO_URL" \
-    | tail -1
+  local cmd
+  cmd="python3 -u server.py --port $PORT --gateways-file sites.json --only-listed --silent-after $SILENT"
+  cmd="$cmd --kupo $KUPO_URL --copy-dir '$RUNPREFIX-*/outbox*'"
+  remote start server $VPIPE "$cmd" | tail -1
 }
 
 # start_gateway LETTER ID PORT: the gateway of one site (signs with wallet LETTER, follows each batch until final)

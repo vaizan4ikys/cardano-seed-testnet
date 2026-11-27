@@ -13,6 +13,7 @@ What it does
                ESTIMATED from the slots and marked 'estimate'.
   state()      everything the page shows, as plain data (lists, dicts, numbers, strings). Its "overview" block (see
                build_overview) gives the Overview page its sums, averages, batteries and watering advice ready-made.
+  series()     every reading of selected sensors, for the history graphs and statistics (sensor_stats.py).
 
 Identity: the gateway id inside the metadata is only what the sender wrote. The real identity is the address of
 output #0 of the transaction (the change output at the gateway wallet). A table (gateways.json or sites.json: id ->
@@ -67,6 +68,10 @@ DEFAULT_MAGIC = 42           # network magic of net 1
 DEFAULT_REGISTRY_DIR = "/tmp/p0n"   # folder in pool 1's container with admin.addr, policy.id, token.hex
 FALLBACK_BLOCKS_PER_SLOT = 0.2      # used for depth estimates while the tip has no usable ratio yet
 MIN_LOOP_SLEEP_S = 0.2       # run_loop never spins faster than this
+# How long a block takes (state "seconds_per_block", for "about N minutes until final"), measured from the node tip:
+BLOCK_RATE_WINDOW_S = 600    # over the new blocks of the last 10 minutes ...
+BLOCK_RATE_MIN_BLOCKS = 12   # ... and only when at least this many blocks were counted
+BLOCK_STALL_S = 60           # a longer time without a new block: start measuring again
 
 # The "overview" block of the state (see build_overview). Grouping is by kind, not by sector name.
 AGRICULTURE_KINDS = ("soil_moisture", "temperature", "humidity", "water_use")
@@ -267,6 +272,36 @@ def blocks_per_slot(tip: Optional[Dict[str, Any]]) -> float:
     if tip and tip["slot"] > 0 and tip["block"] > 0:
         return tip["block"] / float(tip["slot"])
     return FALLBACK_BLOCKS_PER_SLOT
+
+
+class BlockRate:
+    """Seconds per block as seen by this server: the times at which the node tip showed a new block."""
+
+    def __init__(self) -> None:
+        self.block = None                       # newest block number seen
+        self.seen = collections.deque()         # (time, block number) of each new block, oldest first
+
+    def add(self, now: float, block: int) -> None:
+        """Take one look at the tip. The first look is not used (when its block appeared is not known). After a chain
+        that went back or stood still the measuring starts again."""
+        previous, self.block = self.block, block
+        if previous is None or block == previous:
+            return
+        if block < previous or (self.seen and now - self.seen[-1][0] > BLOCK_STALL_S):
+            self.seen.clear()
+        self.seen.append((now, block))
+        while now - self.seen[0][0] > BLOCK_RATE_WINDOW_S:
+            self.seen.popleft()
+
+    def seconds_per_block(self, now: float) -> Optional[float]:
+        """Average seconds per block, or None while it is not known well enough."""
+        if not self.seen or now - self.seen[-1][0] > BLOCK_STALL_S:
+            return None
+        (first_time, first_block), (last_time, last_block) = self.seen[0], self.seen[-1]
+        blocks = last_block - first_block
+        if blocks < BLOCK_RATE_MIN_BLOCKS:
+            return None
+        return round((last_time - first_time) / float(blocks), 2)
 
 
 def estimated_block(tip: Optional[Dict[str, Any]], slot: int) -> Optional[int]:
@@ -557,6 +592,11 @@ def build_overview(rows: List[Row], gateways: Dict[str, Site]) -> Dict[str, Any]
 
 # ---------------------------------------------------------------- the reader
 
+def _decimals(scale: int) -> int:
+    """Decimals to show for values stored with this scale: scale 100 -> 2."""
+    return len(str(scale - 1)) if scale > 1 else 0
+
+
 class Reader:
     """The state of the page: every batch found on the chain, the node tip, Kupo's health. Thread safe (self.lock)."""
 
@@ -582,6 +622,7 @@ class Reader:
         self.first_poll_done = False
         self.arrival = {}          # (sensor, kind) -> server time of the last NEW reading
         self.tip, self.tip_time, self.tip_error = None, None, None
+        self.block_rate = BlockRate()
         self.kupo_state = {"ok": False, "error": "not asked yet", "last_ok": None, "health": None}
         self.started = clock()
         self.rev = 0               # grows when the set of live batches changes
@@ -599,6 +640,7 @@ class Reader:
             return False
         with self.lock:
             self.tip, self.tip_time, self.tip_error = t, self.clock(), None
+            self.block_rate.add(self.tip_time, t["block"])
             for rec in self.batches.values():       # batches found before the first tip was known
                 if rec["block"] is None:
                     rec["block"] = self._estimated_block(rec["slot"])
@@ -866,6 +908,7 @@ class Reader:
                           other_transactions=len(self.foreign) - len(self.skipped), sensors=len(sensors))
             return {"server_time": now, "started": self.started, "tip": tip, "tip_error": self.tip_error,
                     "kupo": ks, "final_depth": self.final_depth, "silent_after": self.silent_after,
+                    "seconds_per_block": self.block_rate.seconds_per_block(now),
                     "limits": {k: list(v) for k, v in self.limits.items()},
                     "counts": counts, "registry": registry,
                     "gateways": gws, "batches": batches, "sensors": sensors,
@@ -967,12 +1010,37 @@ class Reader:
                 for i, minute in enumerate(tally)]
         return {"minutes": HISTORY_MINUTES, "rows": rows}
 
+    # ----------------------------------------------------------- single records and whole series
+
+    def batch_hash(self, txid: str) -> Optional[str]:
+        """The batch hash of a record this reader has found on the chain, or None."""
+        with self.lock:
+            rec = self.batches.get(txid)
+            return rec["hash"] if rec else None
+
+    def series(self, keys: List[Tuple[str, str]]) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+        """(series, newest) for the history graphs. series = for every (sensor, kind) of `keys` that is shown: sensor,
+        kind, gateway, digits and ALL its points (time stamp, sequence number, value), oldest first.
+        newest = time stamp of the newest reading of any sensor shown, None while there is none."""
+        with self.lock:
+            table = self._sensor_table()         # its point lists are replaced on a change, never altered
+            newest = max((s["points"][-1][0] for s in table.values()), default=None)
+            found = [(key, table[key]) for key in dict.fromkeys(keys) if key in table]
+        out = []
+        for (sensor, kind), s in found:
+            scale = s["scale"]
+            digits = _decimals(scale)
+            points = [(ts, seq, round(raw / float(scale), digits)) for ts, seq, raw in s["points"]]
+            out.append({"sensor": sensor, "kind": kind, "gateway": s.get("gateway"), "digits": digits,
+                        "points": points})
+        return out, newest
+
     def _sensor_row(self, sensor: str, kind: str, s: Dict[str, Any], now: float,
                     max_points: int) -> Dict[str, Any]:
         """One sensor as the page shows it. Points are [ts, value, out-of-range flag 0/1, seq]."""
         pts = s["points"]
         scale = s["scale"]
-        digits = len(str(scale - 1)) if scale > 1 else 0         # decimals to show: scale 100 -> 2
+        digits = _decimals(scale)
         ts, seq, raw = pts[-1]
         value = raw / float(scale)
         recent = [[p[0], round(p[2] / float(scale), digits),
