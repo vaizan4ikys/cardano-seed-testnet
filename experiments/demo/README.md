@@ -189,24 +189,26 @@ When no demo runs the box is hidden; after `--show` it says "Live demo finished"
 | Agriculture (green) | for each site: soil moisture, temperature, humidity, water use (only what the site has); a bar for each soil sensor with a dashed line at 20 %; a blue line "... needs water" for each dry sensor |
 | Energy (yellow) | solar generation and substation load as filling bars, the two batteries (charge and temperature), grid voltage and frequency with their normal band. In the leader demo (gateways GW01 and GW02, no site names) there are no energy sensors: the panel is hidden |
 | Sites | one row for each gateway: sensors live, last data, readings stored, status OK / Issue / Starting |
-| Latest records | the 5 newest batches: time, site, readings, "Pending" (in a block) or "Permanent" (final). Click it to open Details |
+| Latest records | the 5 newest batches on the chain: time, site, readings. Click it to open Details |
 
 In the leader demo the sites are called GW01 and GW02. The gateways on the registry list ("Approved") are shown in the view Trust.
 
 **View Sensors** (for everyone)
 
-* Cards grouped by gateway. Each gateway has a badge: **Approved** or **Not approved** (from the registry on the chain) and "N of M sensors live".
-* Each card is one sensor and one kind of measurement (temperature, humidity, soil moisture): the latest value, a small curve and a badge:
-  **Live**, **Silent** (no new reading for more than `DEMO_SILENT` seconds), or **Out of range** (the latest value is outside the limits, e.g. temperature below -40 or above 60 degrees; the simulated sensors send about 2 % such values).
-* **Click a card** to see the graph at the top: the last readings, lowest / average / highest. Move the mouse over the line to see a value, its time and its reading number (the graph pauses while the mouse is on it).
+* On the left every sensor with its latest value, grouped by site (in the leader demo by gateway), with "N of M live" for each group. A sensor has a badge only
+  when something is wrong: **Silent** (no new reading for more than `DEMO_SILENT` seconds) or **Out of range**. Approved / Not approved is shown in the view Trust.
+* **Click sensors** (up to 6) to see them on the right: one graph for each unit with the normal range, the values under the mouse, ranges **5 min**, **30 min**, **All**.
+  Some sensors are selected at the start. The selection stays after a reload (it is in the address).
+* Below the graphs a table: average, minimum, maximum, change, time outside the normal range, missing readings, soil time below 20 %, energy in kWh.
 * Every value in this view was read back from the blockchain, not from the sensor.
 
 **View Trust** (for the questions "can I believe this?")
 
 * **Who may send data?** A table of gateways: **Approved** or **Not approved**, batches stored, readings stored, time of the last data. The approved list is stored on the chain, read through Kupo every 3 seconds. A gateway that is not approved is refused by the contract.
-* **Is the stored data safe?** A batch is first **settling** ("Settling 12 / 60": it is in a block, but a rare rollback could still move it) and after 60 more blocks **final**. Three counters (final, settling, rolled back) and a bar.
-* **Latest batches**, with a **Verify** button for each: it opens the proof of that batch: the transaction id, the block and how many blocks are on top of it, the **fingerprint of the data**
-  (a SHA-256 hash of the exact data of the batch: change one value and the fingerprint changes), who signed it, and in plain words what it proves ("these N readings were written to the blockchain by an approved gateway"). Click **Hide** to close it.
+* **Is the stored data safe?** "Final: N. Waiting: M records". A record is **final** when 60 blocks are on it (about 5 minutes). 60 counts blocks, M counts records, so M can be far above 60. "Rolled back" appears only when it happened.
+* **Check a record** (with `sites.sh`): press **Check** next to a record. The server reads the copy the gateway kept and the same record from the chain: "30 of 30 readings match the blockchain".
+  **Change one value in the copy** changes it in the browser only (files and chain stay as they are): the check shows a cross, the sensor, the time, "copy says X, blockchain says Y". **Reset** undoes it.
+  This shows that a normal copy can be edited without anybody noticing and that the blockchain exposes it. It does not prove that the sensor measured right.
 
 **View Details** (technical): chain tip, Kupo status, server time, number of batches and readings, number of keys in the registry; the table of the latest batches with depth bars (and warnings, for example a batch that says it is from another gateway than the one that signed it); the table of gateways with wallet addresses and receipt counters. (A receipt is a token that only an approved gateway can mint, one per batch.)
 
@@ -235,7 +237,8 @@ A short intro before you start (the first seconds are the start state being put 
 | 5 GW01 is approved again (~20 s) | GW01 **Approved**, header "2 of 2"; its next batches go through and its sensors wake up (**Live**) | "One transaction and GW01 is back; its sensors are live again. The administrator controls who may write, while the system runs." |
 
 Between the steps there is a 3 s hold (`DEMO_HOLD`). At the end the terminal prints `the live part took N s`; the page shows "Live demo finished" and everything keeps running.
-Use the time for questions: click a sensor card (graph), **Verify** on a batch in Trust (transaction, block, fingerprint of the data), or look at Details.
+Use the time for questions: click sensors in the view Sensors (graphs and averages), show the view Trust, or look at Details.
+(**Check** in Trust compares the gateway's copy with the chain; it needs the copy folders that only `sites.sh` gives the server.)
 "Readings stored permanently" grows only when batches turn final (60 blocks, about 5 minutes) - that is why `--prepare` runs early.
 
 ### After the talk
@@ -278,7 +281,7 @@ Stay calm: nothing here can damage the chain. The quick answers:
 | A step shows `FAIL` | Read the `hint:` line below it. The script goes on with the next step; you can repeat a single step with `./experiments/demo/demo.sh --step N`. `--prepare` that says the preflight found leftover processes: run `--step 6` first |
 | The live box on the page does not move | Look at the terminal: is `--show` still running? The box only follows `demo.sh`; the views still work by clicking the buttons |
 | The views look empty / "No batches on the chain yet" | The chain is new and nothing was sent yet. Run `--prepare` and wait one minute |
-| "Readings stored permanently" stays at 0 | Normal in the first 5 minutes: batches turn final only 60 blocks (about 5 minutes) after they were written. Show **Trust** -> "Settling n / 60". Run `--prepare` 5+ minutes before the talk so that the first batches are final |
+| "Readings stored permanently" stays at 0 | Normal in the first 5 minutes: batches turn final only 60 blocks (about 5 minutes) after they were written. Show **Trust**: "Final: 0. Waiting: M records ...". Run `--prepare` 5+ minutes before the talk so that the first batches are final |
 | You must stop at once | Ctrl-C in the demo window: it stops everything it started and repairs the registry list. Or `./experiments/demo/demo.sh --step 6` |
 
 ## What to do on a FAIL (details)

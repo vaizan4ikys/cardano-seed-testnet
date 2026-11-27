@@ -201,7 +201,7 @@ critical sensor data, so the gateway does not stop at "the transaction was in a 
   the real block: "final" can only come late, never early. If the tip is too old to trust, it waits for the next round.
 * **Same method as the page.** Kupo gives the slot of the transaction (`/matches/*@<txid>`), the node gives the tip block
   (`reader.DockerTip`), and the block of a transaction is the tip block when it was first seen (`reader.first_seen_block`;
-  when it was seen late, `confirm.py` takes the tip block, see below). Depth = tip block - block + 1, like "Settling n/60" on the page.
+  when it was seen late, `confirm.py` takes the tip block, see below). Depth = tip block - block + 1, like "n / 60" in the view Details of the page.
 * **Kupo must keep spent outputs.** The change output of a batch transaction is spent by the next batch, so a Kupo that
   pruned spent outputs would make old batches look missing. `kupo.sh` starts Kupo with `--match '*'` and without
   `--prune-utxo`, so they stay (the page and `p1-batch.sh` rely on the same). As a safety net the gateway asks for the
@@ -274,12 +274,15 @@ The page has a header and three big view buttons, **Sensors**, **Trust** and **D
 
 * **Header:** *Sensors live* (sensors that are not silent, out of all seen), *Readings stored permanently* (readings in batches that are final), *Approved gateways*
   (named gateways that are on the registry list, out of the named gateways), and the connection to the chain with the tip block.
-* **Sensors (button):** one card per sensor and kind, grouped by gateway; the gateway has an Approved / Not approved badge. A card shows the latest value, a small curve and
-  **Live**, **Silent** or **Out of range**. Click a card for a graph with lowest, average and highest value and the value under the mouse.
+* **Sensors (button):** on the left every sensor with its latest value, grouped by site; click up to 6 of them. On the right one graph for each unit
+  (never two scales in one graph) on a shared time axis, with the normal range of the simulator (`sensor.RANGES`) and the values under the mouse; ranges 5 min, 30 min
+  and all; a table with average, minimum, maximum, change, time outside the normal range, time with data, missing readings, soil time below 20 % and energy in kWh.
+  The selection is kept in the address (`#s=VIN_001|soil_moisture,...&r=300`). A sensor has a badge only when it is **Silent** or **Out of range**.
 * **Trust (button):** *Who may send data?* is a table of the gateways with Approved / Not approved, batches and readings stored, time of the last data.
-  *Is the stored data safe?* counts batches that are final, settling (in a block, fewer than `--final-depth` blocks on top) and rolled back, and lists the latest batches.
-  The **Verify** button of a batch shows the transaction id, the block and depth, the fingerprint of the data (the batch hash from above), the signer and what this proves.
-* **Details (button):** chain tip, Kupo status, server time, counts, size of the registry list; technical tables of the latest batches (depth bars, warnings such as "identity mismatch") and of the gateways (addresses, receipts).
+  *Is the stored data safe?* says how many records are final and how many are waiting (in a block, fewer than `--final-depth` blocks on top; with the time that takes,
+  measured from the node tip), and rolled back ones when there are any. **Check** next to a record compares the copy the gateway kept with the record on the chain
+  (see below).
+* **Details (button):** chain tip, Kupo status, server time, counts, size of the registry list; technical tables of the latest batches (the totals final / waiting once above the list, a depth bar for each batch, **Rolled back** and warnings such as "identity mismatch" on a single batch) and of the gateways (addresses, receipts).
 
 **Approved or not is read from the chain.** The registry (the list of approved gateway keys) is one coin at the administrator address that holds the registry token, with the list as its inline datum.
 The server finds that coin through Kupo (`/matches/<admin address>?unspent`, then `/datums/<hash>`), turns the list into key hashes and compares them with the key hash of each
@@ -290,6 +293,21 @@ The server option `--registry-dir DIR` (default `/tmp/p0n`) is the directory **i
 (they are written by `../contract/in-container/p0-admin.sh` and `p0-registry.sh`; the server reads them with `docker exec`). `--registry-dir none` switches the registry reading off:
 all badges then say "list unknown". Other options that matter: `--final-depth` (blocks until final, default 60), `--silent-after` (seconds until a sensor is silent, default 90; the demo uses 40),
 `--limits` (out-of-range limits), `--gateways-file` (see below, default `gateways.json`), `--only-listed`, `--container`, `--magic`, `--receipt-policy`.
+
+### Check a record (`/api/check`) and the history (`/api/history`)
+
+`GET /api/check?txid=<64 hex>` gives one record twice, each read at that moment: `copy` = the batch file the gateway wrote (found through the `.tx` file next to it, or
+through the batch hash in its name while there is no `.tx` file yet) and `chain` = the metadata of the transaction read from Kupo. Each side is `{"ok": true, "gateway",
+"batch_no", "readings", "sha256"}` or `{"ok": false, "error"}`. The page compares them. "Change one value in the copy" changes the copy in the browser only.
+The server looks for copies only in the folders of `--copy-dir FOLDER` (wildcards allowed, may be repeated); `../demo/sites.sh` sets it to the outboxes of the sites
+(`/tmp/sites-run-*/outbox*`). Without it (for example the leader demo, `../demo/demo.sh`) the page says that the copy is not available. A copy is also not available
+after `/tmp` was emptied (a restart of the machine).
+The check compares the copy with the chain. It says nothing about whether the sensor measured correctly.
+
+`GET /api/history?range=300|1800|all&sensor=<id>|<kind>` (`sensor` 1 to 6 times) gives the graph points and statistics (`sensor_stats.py`). The range ends at the newest
+reading on the chain. Statistics use every reading; a series longer than 600 points is thinned for the graph (lows and highs kept). A pause longer than 60 s counts
+neither as time nor as energy. Missing readings are holes in the sequence numbers; a jump that is far larger than the elapsed time allows (or backwards) counts as a
+sensor restart. Limit: with one reading per second and numbers started from the clock (`demo.sh`), a restart looks like lost readings and is counted.
 
 ### Gateway file, sites and `--only-listed`
 
