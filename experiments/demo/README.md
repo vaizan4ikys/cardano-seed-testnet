@@ -25,10 +25,11 @@ The demo proves four things:
 | `fresh.sh` | from nothing to a ready demo: new chain, contract, registry, gateway wallets. Tested end to end on 13 November 2026 |
 | `remote.sh` | helper that starts/stops the demo processes, keeps a pid file, counts log lines |
 | `dashboard.sh` | one command on the Mac for the presentation dashboard: `start`, `stop`, `status` (see [Presentation dashboard](#presentation-dashboard)) |
-| `sites.sh` | the presentation dashboard: `setup`, `start`, `stop`, `status` for 4 named sites with 6 live sensors each (see [Presentation dashboard](#presentation-dashboard)) |
+| `sites.sh` | the presentation dashboard: `setup`, `start`, `stop`, `status`, `topup` for 4 named sites with 26 live sensors in all (see [Presentation dashboard](#presentation-dashboard)) |
 | `in-container/p1-list.sh` | shows who is on the registry list (runs inside the pool-1 container) |
-| `in-container/p1-fund.sh` | funds the wallets of gateway A and B once (used by `fresh.sh`) |
-| `in-container/p1-sites.sh` | makes and funds the wallets C, D, E, F of the four sites once (used by `sites.sh setup`) |
+| `in-container/p1-fund.sh` | funds the wallets of gateway A and B (used by `fresh.sh`) |
+| `in-container/p1-sites.sh` | makes and funds the wallets C, D, E, F of the four sites (used by `sites.sh setup`) |
+| `in-container/p1-topup.sh` | gives every wallet that runs low new money, and a missing collateral coin (see [Money of the gateways](#money-of-the-gateways)) |
 | `../contract/in-container/p1-enroll.sh`, `p1-revoke.sh` | administrator: add / remove a gateway on the list |
 | `../pipeline/` | sensors, gateway, Kupo script, page server and the page ([README](../pipeline/README.md)) |
 
@@ -101,6 +102,7 @@ In the repository folder on the Mac:
 4. Uses the running chain. Only when there is no chain, it stands still or it has no registry, it says why and asks you to type `yes`:
    a new chain **erases the old test records** (`--yes` does not ask). It then runs `fresh.sh`, which also sets the VM clock. This takes several minutes.
 5. Sets up and starts the four sites (`sites.sh`; skipped when they already run and are healthy), opens the ssh tunnel and the page in the browser.
+   A gateway wallet that runs low is topped up, also when the sites already run (`sites.sh topup`; nothing is stopped).
 
 When something goes wrong, the line that starts with `STOP:` says what to do.
 After `stop` the chain and the VM keep running, but **the chain dies if the Mac sleeps for more than about 15 minutes** (the next `start` then asks to build a new one).
@@ -130,7 +132,7 @@ The steps below are what `dashboard.sh` does, one by one. All commands are typed
 Tested on 20 November 2026 on the VM in local mode (setup, start, status, stop, and the leader demo next to it), and on 26 November 2026 from the Mac (setup, start, stop, tunnel, through `dashboard.sh`).
 
 1. **Set up, once per chain** (safe to repeat): `./experiments/demo/sites.sh setup`.
-   It makes and funds the wallets C to F (one transaction: 20 ADA to pay with and 5 ADA of collateral each; collateral is a deposit that the chain
+   It makes and funds the wallets C to F (one transaction: 5,000 ADA to pay with and 5 ADA of collateral each, see [Money of the gateways](#money-of-the-gateways); collateral is a deposit that the chain
    asks for in transactions that run a contract), puts them on the registry list (the list of approved gateways, kept on the chain) and writes `sites.json`.
    It waits for blocks (one funding and four registry changes): expect a few minutes. Not measured yet.
    After `fresh.sh` (a new chain) run it again: the old wallets and `sites.json` belong to the old chain.
@@ -147,6 +149,22 @@ Logs are in `/tmp/sites-logs/<server|gwC..gwF|sensorsC..sensorsF>.log`, the outb
 Each sensor group also keeps its waiting readings in `/tmp/sites-logs/queue-<C..F>.jsonl`. The file has the same name in every run, so readings that waited while a gateway was away are delivered after a restart.
 After `fresh.sh` (a new chain) delete these files (`rm -f /tmp/sites-logs/queue-*.jsonl`) so that no old readings are sent to the new chain.
 If a site does not show up: `tail -20 /tmp/sites-logs/gwC.log` (and the same for D, E, F). A leader demo that is still running blocks `start` (`./experiments/demo/demo.sh --step 6` stops it).
+
+### Money of the gateways
+
+Every batch is a transaction, and its gateway pays the fee: about **0.0126 ADA** (test ADA of the private chain, no real value).
+A site writes one batch every 10 s, so about 8,640 a day and **about 3,050 ADA in 4 weeks**.
+
+* Each wallet (A to F) gets **5,000 ADA** (about 6 weeks of continuous running) and one **collateral coin of exactly 5 ADA**, which is
+  never used to pay. The money comes from the genesis wallet `utxo1` of the chain.
+* **Top up:** `./experiments/demo/sites.sh topup`, also while the sites run. A wallet with less than 3,500 ADA (more than 4 weeks) is
+  filled to 5,000 ADA, a missing collateral coin is made, a wallet that has enough gets nothing. `sites.sh setup`, `fresh.sh`
+  and `dashboard.sh start` do the same by themselves. `sites.sh start` does not, and **nothing tops up while the sites just run**.
+* **Warning on the page:** when a wallet has less than about one day left, or is empty, the status line and the Sites table say so
+  and name the command.
+* **Empty wallet:** the gateway log says `NO MONEY: wallet C ... Run: ./experiments/demo/sites.sh topup`. The gateway keeps its
+  batches and tries again, so after the top-up they are all sent (oldest first; a long queue needs a while to empty, and until
+  then the newest values on the page are old).
 
 ## Settings (environment variables)
 
@@ -299,7 +317,7 @@ Stay calm: nothing here can damage the chain. The quick answers:
 * **"Approved gateways" shows "-" or the Trust view says "The list could not be read from the chain":** the page could not read the registry coin.
   Check that `/tmp/p0n` exists in the pool-1 container (`fresh.sh` creates it) and that Kupo is caught up.
 * **Gateway stuck** (no `sent:` lines): `tail -20 /tmp/demo-logs/gwA.log`. "submit command exit 1" means the transaction could not be built or sent:
-  usually the chain is slow or the wallet is empty. Batches that fail 5 times go to `dead/` and are NOT on the chain.
+  usually the chain is slow. `NO MONEY: wallet ...` means the wallet is empty: `./experiments/demo/sites.sh topup` (nothing is lost, the gateway keeps trying).
 * **Port busy:** find the owner with `ss -ltnp | grep 8088` and stop it, or use another port: `PORT=8089 ./experiments/demo/demo.sh` (change the port in the tunnel and the browser, too;
   8080 can be taken by the SEED Internet map).
 * **Leftover processes:** `./experiments/demo/demo.sh --step 6`; by hand: `cat /tmp/demo-logs/pids` and kill them.

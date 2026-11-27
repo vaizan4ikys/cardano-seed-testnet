@@ -187,6 +187,8 @@
   .pill { display: inline-flex; align-items: center; gap: 5px; padding: 1px 10px 1px 7px; border-radius: 12px; font-size: 13px; font-weight: 650; white-space: nowrap; }
   .pill svg.i { width: 14px; height: 14px; }
   .pill.dot-grey i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin: 0 1px; }
+  /* a low or empty wallet in the Sites table: the command to run, wrapped under the pill so that the table stays narrow */
+  td .run { margin-top: 3px; min-width: 150px; white-space: normal; overflow-wrap: anywhere; font-size: 12px; line-height: 1.3; color: var(--muted); }
   .no-sector .col-sector { display: none; }
   tr.link { cursor: pointer; } tr.link:hover td { background: var(--bg); }
   @media (max-width: 1500px) and (min-width: 1101px) { .hide-mid { display: none; } .lower { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); } .lower td, .lower th { padding-left: 6px; padding-right: 6px; } }
@@ -1406,6 +1408,16 @@
     });
     return out;
   }
+  // ---- wallet: pure functions (test_server.py runs this block with node)
+  // A gateway pays a fee for every record. The server sends g.wallet with "state" ("ok", "low" or "empty"), "text" and
+  // "command"; there is nothing to show while all is well (or when the server does not know the wallet).
+  function walletTrouble(wallet) { return wallet && (wallet.state === "low" || wallet.state === "empty") ? wallet : null; }
+  // The problems of a site for the status line, most important first. An empty wallet is among the issues already (the
+  // server puts it first); a low one is only a warning, so it is added in front.
+  function siteMessages(site) {
+    return site.wallet && site.wallet.state === "low" ? [site.wallet.text].concat(site.issues) : site.issues;
+  }
+  // ---- wallet: end
   // One site (= gateway) as the overview needs it. Works with the old fields only (no region, sector, site, status).
   function siteOf(g, s) {
     var mine = g.name ? s.sensors.filter(function (sensor) { return sensor.gateway === g.name; }) : [];
@@ -1416,7 +1428,7 @@
       status: g.status || (issues.length ? "issue" : g.last_batch_age === null ? "waiting" : "active"), issues: issues,
       sensors: typeof g.sensors === "number" ? g.sensors : mine.length,
       live: typeof g.sensors_live === "number" ? g.sensors_live : live,
-      readings: g.readings, age: g.last_batch_age
+      readings: g.readings, age: g.last_batch_age, wallet: walletTrouble(g.wallet)
     };
   }
   // All sites to show: every known gateway, and a signer that is not known only when it has sent something.
@@ -1441,13 +1453,14 @@
   // ---- status line: one calm line when all is fine, otherwise one line for each site that has a problem
   function renderStatus(s, sites) {
     var named = sites.filter(function (site) { return site.known; });
-    var problems = sites.filter(function (site) { return site.status === "issue"; });
+    var problems = sites.filter(function (site) { return site.status === "issue" || site.wallet; });
     var live = s.sensors.filter(function (sensor) { return !sensor.silent; }).length;
     var box = $("ov-status"), html;
     if (problems.length) {
       var lines = problems.slice(0, MAX_STATUS_LINES).map(function (site) {
-        var more = site.issues.length > 1 ? " (and " + (site.issues.length - 1) + " more)" : "";
-        return "<div><b>" + esc(siteLabel(site)) + "</b>: " + esc(site.issues[0] || "needs a look") + more + "</div>";
+        var messages = siteMessages(site);
+        var more = messages.length > 1 ? " (and " + (messages.length - 1) + " more)" : "";
+        return "<div><b>" + esc(siteLabel(site)) + "</b>: " + esc(messages[0] || "needs a look") + more + "</div>";
       });
       if (problems.length > MAX_STATUS_LINES) lines.push("<div>and " + (problems.length - MAX_STATUS_LINES) + " more sites need a look</div>");
       box.className = "box status info";
@@ -1584,6 +1597,10 @@
 
   // ---- the sites table: one row for each gateway
   function statusPill(site) {
+    if (site.wallet) {          // say it in plain words, with the command under it
+      return "<span class=\"pill b-info\" title=\"" + esc(site.wallet.text) + "\">" + INFO_ICON + "Wallet " + esc(site.wallet.state) + "</span>" +
+        "<div class=\"run\">run <code>" + esc(site.wallet.command) + "</code></div>";
+    }
     if (site.status === "issue") return "<span class=\"pill b-info\" title=\"" + esc(site.issues[0] || "") + "\">" + INFO_ICON + "Issue</span>";
     if (site.status === "active") return "<span class=\"pill b-ok\">" + CHECK_ICON + "OK</span>";
     return "<span class=\"pill b-plain dot-grey\"><i></i>Starting</span>";

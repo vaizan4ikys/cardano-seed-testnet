@@ -5,6 +5,7 @@
 #   ./experiments/demo/dashboard.sh start      keep the Mac awake, start the VM if needed, copy the code to it, reuse the
 #                                              running chain (or build a new one, after asking), start the four sites,
 #                                              open the page in the browser. Running it twice is harmless.
+#                                              A gateway wallet that runs low is topped up (also while the sites run).
 #   ./experiments/demo/dashboard.sh stop       stop the sites, close the ssh tunnel, let the Mac sleep again.
 #                                              The chain and the VM keep running.
 #   ./experiments/demo/dashboard.sh status     the VM, the chain, the sites, the page and the keep-awake; changes nothing
@@ -260,7 +261,13 @@ close_old_demo_tunnel() {
 }
 
 ensure_sites() {
-  if sites_healthy; then say "  the sites already run and are healthy: nothing to start"; return 0; fi
+  if sites_healthy; then
+    say "  the sites already run and are healthy: nothing to start"
+    # running sites go on while their wallets are filled; a failure here must not keep the page closed
+    "$HERE/sites.sh" topup \
+      || say "  WARNING: the wallets were not checked; run './experiments/demo/sites.sh topup' (the page warns when one is low)."
+    return 0
+  fi
   [ "$(running_processes $DEMO_LOGDIR)" = 0 ] \
     || die "the leader demo is running; stop it with './experiments/demo/demo.sh --step 6', $AGAIN."
   close_old_demo_tunnel

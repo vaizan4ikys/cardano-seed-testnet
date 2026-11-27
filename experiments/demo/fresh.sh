@@ -30,8 +30,8 @@
 #                              6   same seed coin -> same .plutus files
 #                              7   p0-registry.sh does nothing if the registry exists (it also takes over a mint that an
 #                                  earlier run sent but did not finish)
-#                              8   p1-fund.sh does nothing if the gateways are funded (it also takes over an earlier
-#                                  funding)
+#                              8   p1-fund.sh gives money only to a wallet that has too little (it also finishes an
+#                                  earlier funding that still waits for a block)
 #                              9   rewrites gateways.json from the wallet files
 #                              10  only checks
 #                            --from 1 is the same as no --from (a new chain; it asks first). 0 and 11+ are refused.

@@ -13,7 +13,8 @@
 # The current registry coin is registry_coin (p0-lib.sh): registry.ref, or the coin found by its token.
 #   GATEWAY=A P0_DIR=/tmp/p0n ./p1-batch.sh <magic> <batch.json>
 # Exit codes (the gateway program reads them): 0 = the batch is in a block (or was already sent: idempotent by hash),
-# 2 = REFUSED for good by the contract (the gateway is not on the list), 1 = anything else (the gateway retries later).
+# 2 = REFUSED for good by the contract (the gateway is not on the list), 1 = anything else (the gateway retries later),
+# for example a wallet without money (gw_utxos in p0-lib.sh; the line says what to run).
 # The last line printed on stdout is one readable sentence: "OK: gateway G batch HASH is in a block: tx TXID (...)",
 # "already sent: batch HASH is transaction TXID", or the reason of the failure.
 set -u
@@ -52,7 +53,7 @@ for attempt in 1 2 3; do
   fi
   REG=$(registry_coin)          # the current registry coin (registry.ref is repaired if it is stale)
   [ -n "$REG" ] || { echo "no single registry coin found at the admin address"; exit 1; }
-  gw_utxos "$GW" || { echo "cannot read the wallet of gateway $GW"; exit 1; }
+  gw_utxos "$GW" || exit 1      # (it said why, e.g. no money left: the gateway keeps the batch and tries again)
   META_FILE=$FILE mk_data_tx "$GW" "b$BATCH_HASH" "$PAY" "$PAYLOV" "$PAYTOK" "$COLL" "$COLLLOV" "$REG" \
     || { echo "could not build the transaction"; exit 1; }
   echo "$TXID" >> sent/$BATCH_HASH.txids        # before the submit, so that a second run sees it at once

@@ -3,6 +3,7 @@
 
   reader thread   asks Kupo for new batches every --poll seconds (reader.py)
   tip thread      asks the node for its tip every --tip-interval seconds (docker exec cardano-cli)
+  wallet thread   asks Kupo for the money of the gateway wallets of --gateways-file (every 15 s)
   HTTP server     GET /  the page, GET /api/state  the data as JSON, GET /health  a short status,
                   GET /api/history?range=300|1800|all&sensor=ID|KIND (sensor= 1 to 6 times)  graphs and statistics
                   of sensors (sensor_stats.py),
@@ -42,6 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))     # page.html and gateways.j
 DEFAULT_KUPO = "http://10.150.0.71:1442"               # Kupo inside pool 1's container (lab address)
 DEFAULT_PORT = 8080
 REGISTRY_POLL_S = 3.0                                  # seconds between reads of the gateway registry
+WALLET_POLL_S = 15.0                                   # seconds between reads of the gateway wallets
 DEMO_TABS = ("", "sensors", "trust", "details")        # the tabs a demo step may switch the page to
 DEMO_STATES = ("running", "done", "finished", "off")   # off = no demo strip on the page
 DEMO_MAX_BODY = 4096                                   # bytes: a status is a few short texts
@@ -238,10 +240,11 @@ def main() -> None:
     gateways = reader.load_gateways(a.gateways_file)
     kc = reader.KupoClient(a.kupo)
     registry = None if a.registry_dir == "none" else reader.Registry(kc, a.registry_dir, a.container)
+    wallets = reader.Wallets(kc, [g["address"] for g in gateways.values()])
     rd = reader.Reader(kc, reader.DockerTip(a.container, a.magic), gateways=gateways, registry=registry,
                        final_depth=a.final_depth, window=a.window, silent_after=a.silent_after,
                        limits=reader.parse_limits(a.limits), receipt_policy=a.receipt_policy, kupo_url=a.kupo,
-                       only_listed=a.only_listed)
+                       only_listed=a.only_listed, wallets=wallets)
     print("gateways: %s" % (", ".join(sorted(gateways)) or "none (file %s)" % a.gateways_file), flush=True)
     if a.only_listed:
         print("only the listed gateways are shown%s" % ("" if gateways else " (the list is empty: nothing will show)"),
@@ -255,6 +258,7 @@ def main() -> None:
     if registry:
         threads.append(loop_thread(registry.poll, REGISTRY_POLL_S))
     threads.append(loop_thread(rd.poll_tip, a.tip_interval))
+    threads.append(loop_thread(wallets.poll, WALLET_POLL_S))
     for t in threads:
         t.start()
     print("copies for Check: %s" % (", ".join(a.copy_dir) or "none (no --copy-dir)"), flush=True)

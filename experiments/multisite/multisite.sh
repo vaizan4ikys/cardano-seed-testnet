@@ -177,7 +177,7 @@ setup() {
   done
   cat "$STATE/addresses.txt"
 
-  echo "3. funding (100 ADA + 10 ADA collateral each, test ADA)"
+  echo "3. funding (100 ADA + 5 ADA collateral each, test ADA)"
   local addrs; addrs=$(awk '{print $2}' "$STATE/addresses.txt" | tr '\n' ' ')
   local fund_cmd="docker cp experiments/multisite/in-container/ms-fund.sh $pool1_container:$SCRIPTS_IN_CTR/"
   fund_cmd="$fund_cmd && source scripts/lib.sh && docker exec \$(pool_container 1)"

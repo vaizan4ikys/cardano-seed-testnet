@@ -538,6 +538,38 @@ class PageStatusTest(unittest.TestCase):
             self.assertIn(kept, page)
 
 
+WALLET_CASES = """
+var low = {state: "low", text: "the wallet is low", command: "run-me"};
+var empty = {state: "empty", text: "the wallet is empty", command: "run-me"};
+console.log(JSON.stringify({
+  none: [walletTrouble(null), walletTrouble(undefined), walletTrouble({state: "ok", text: null})],
+  low: walletTrouble(low) !== null, empty: walletTrouble(empty) !== null,
+  fine: siteMessages({wallet: null, issues: ["a"]}),
+  lowFirst: siteMessages({wallet: low, issues: ["a"]}),
+  emptyOnce: siteMessages({wallet: empty, issues: ["the wallet is empty", "a"]})
+}));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class PageWalletTest(unittest.TestCase):
+    """What the status line and the Sites table say about a low or empty wallet."""
+
+    def test_messages(self):
+        with open(PAGE, encoding="utf-8") as f:
+            page = f.read()
+        block = page[page.index("// ---- wallet: pure functions"):page.index("// ---- wallet: end")]
+        done = subprocess.run([shutil.which("node"), "-e", block + WALLET_CASES], capture_output=True, text=True,
+                              timeout=30, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout)
+        self.assertEqual(got["none"], [None, None, None])          # nothing is shown while all is well
+        self.assertTrue(got["low"] and got["empty"])
+        self.assertEqual(got["fine"], ["a"])
+        self.assertEqual(got["lowFirst"], ["the wallet is low", "a"])
+        self.assertEqual(got["emptyOnce"], ["the wallet is empty", "a"])
+
+
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class PageComparisonTest(unittest.TestCase):
     """Runs the comparison functions of page.html (the block between the two markers) with node."""

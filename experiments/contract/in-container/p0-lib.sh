@@ -1,8 +1,9 @@
 #!/bin/bash
 # Sourced (not run) by the other p0-*.sh and p1-*.sh scripts INSIDE pool 1's container. The caller sets MAGIC first.
 # After sourcing: the current folder is the work folder W (= $P0_DIR, default /tmp/p0), and these exist:
-#   cli, tx_visible, wait_tx, wait_settled, tip_block, wait_next_block, now_ms, biggest_pure_coin, min_fee, gw_utxos, mk_data_tx,
-#   submit_tx, short_err, live_coin, find_registry, registry_coin, swap_registry, plutus_err, and the variables
+#   cli, tx_visible, wait_tx, wait_settled, tip_block, wait_next_block, now_ms, biggest_pure_coin, min_fee, ada,
+#   wallet_money, gw_utxos, mk_data_tx, submit_tx, short_err, live_coin, find_registry, registry_coin, swap_registry,
+#   plutus_err, and the variables COLL_LOVELACE, MIN_PAY_LOVELACE, TOPUP_COMMAND,
 #   PW (policy id of gateway_write; empty before gateway_write.plutus exists), RHEX ("RECEIPT" in hex),
 #   EXU, EXU_STEPS, EXU_MEM (execution units we declare).
 #
@@ -138,19 +139,60 @@ min_fee() {
     --witness-count "${2:-1}" --output-text | grep -o '^[0-9]*'
 }
 
-# gw_utxos G  -> sets PAY PAYLOV PAYTOK (biggest utxo, token count of RECEIPT in it)
-#                and COLL COLLLOV (smallest pure-lovelace utxo, used as collateral)
+# ---- the wallet of a gateway ----
+# A gateway wallet holds two kinds of coins:
+#   the collateral coin: only lovelace, exactly COLL_LOVELACE (5 ADA). It is only pledged, NEVER used to pay.
+#   coins to pay with:   every other coin that holds only lovelace and RECEIPT tokens. A batch spends the biggest one
+#                        and gets the rest back in one coin with one more receipt.
+# demo/in-container/p1-topup.sh adds a new coin when the money runs low (and the collateral coin when it is missing),
+# so a wallet can hold several old coins with receipts.
+# The page server uses the same rules and numbers to show a low or empty wallet (pipeline/reader.py).
+COLL_LOVELACE=5000000       # the collateral coin: exactly 5 ADA
+MIN_PAY_LOVELACE=2000000    # a coin below 2 ADA no longer pays (the fee + the minimum that the change coin must hold)
+TOPUP_COMMAND="./experiments/demo/sites.sh topup"     # what the messages tell the user to run
+
+# wallet_jq UTXOFILE PROGRAM: run a jq program on the answer of "query utxo --output-json", with these definitions:
+# is_collateral and can_pay say what one coin (one entry of to_entries) is; $min and $pw / $t (the receipt token)
+wallet_jq() {
+  jq -r --arg pw "$PW" --arg t "$RHEX" --argjson coll "$COLL_LOVELACE" --argjson min "$MIN_PAY_LOVELACE" \
+    'def is_collateral: .value.value == {"lovelace": $coll};
+     def can_pay: (is_collateral | not) and ((.value.value | keys) - ["lovelace", $pw] == []);
+     '"$2" "$1"
+}
+
+# ada LOVELACE: 12345678 -> 12.345678
+ada() { printf '%d.%06d' $(($1 / 1000000)) $(($1 % 1000000)); }
+
+# wallet_money UTXOFILE: prints "<lovelace left for paying> <yes|no: is there a collateral coin>". Left for paying =
+# what the coins to pay with hold above MIN_PAY_LOVELACE each (the biggest is spent first, so they all run down).
+wallet_money() {
+  wallet_jq "$1" 'to_entries
+    | "\([.[] | select(can_pay) | .value.value.lovelace - $min | select(. > 0)] | add // 0) \(
+         if any(.[]; is_collateral) then "yes" else "no" end)"'
+}
+
+# gw_utxos G  -> sets PAY PAYLOV PAYTOK (the coin to pay with: the biggest one, and its count of RECEIPT tokens)
+#                and COLL COLLLOV (the collateral coin)
+# Return code 1, with one line that says what is wrong, when the wallet cannot be read or has not enough money.
 gw_utxos() {
   local file=gw$1.utxo.json
-  cli query utxo --address "$(cat gw$1.addr)" --output-json --testnet-magic "$MAGIC" > $file
-  PAY=$(jq -r 'to_entries | sort_by(-.value.value.lovelace)[0].key' $file)
-  PAYLOV=$(jq -r 'to_entries | sort_by(-.value.value.lovelace)[0].value.value.lovelace' $file)
-  PAYTOK=$(jq -r --arg p "$PW" --arg t "$RHEX" \
-    'to_entries | sort_by(-.value.value.lovelace)[0].value.value | (.[$p][$t] // 0)' $file)
-  COLL=$(jq -r 'to_entries | map(select(.value.value|keys==["lovelace"]))
-                | sort_by(.value.value.lovelace)[0].key' $file)
-  COLLLOV=$(jq -r 'to_entries | map(select(.value.value|keys==["lovelace"]))
-                   | sort_by(.value.value.lovelace)[0].value.value.lovelace' $file)
+  cli query utxo --address "$(cat gw$1.addr)" --output-json --testnet-magic "$MAGIC" > $file \
+    || { echo "cannot read the wallet of gateway $1"; return 1; }
+  read -r PAY PAYLOV PAYTOK < <(wallet_jq $file 'to_entries | map(select(can_pay)) | max_by(.value.value.lovelace)
+    | if . == null then "none 0 0"
+      else "\(.key) \(.value.value.lovelace) \(.value.value[$pw][$t] // 0)" end')
+  COLL=$(wallet_jq $file 'to_entries | map(select(is_collateral)) | .[0].key // "none"')
+  COLLLOV=$COLL_LOVELACE
+  [ -n "$PAY" ] && [ -n "$COLL" ] || { echo "cannot read the wallet of gateway $1"; return 1; }
+  if [ "$PAYLOV" -lt "$MIN_PAY_LOVELACE" ]; then
+    echo "NO MONEY: wallet $1 has $(ada "$PAYLOV") ADA in its biggest coin to pay with, it needs at least" \
+         "$(ada $MIN_PAY_LOVELACE) ADA. Run: $TOPUP_COMMAND"
+    return 1
+  fi
+  if [ "$COLL" = none ]; then
+    echo "NO MONEY: wallet $1 has no collateral coin of $(ada $COLL_LOVELACE) ADA. Run: $TOPUP_COMMAND"
+    return 1
+  fi
 }
 
 # ---- the data transaction of a gateway ----

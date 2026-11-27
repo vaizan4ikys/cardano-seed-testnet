@@ -37,6 +37,12 @@ also wait for one more block on top, and the gateway keeps every batch until it 
 should no longer stop anything.
 To see whether blocks were dropped around the time of the failure: `./scripts/fork-stats.sh --since "<date and time>" --list`.
 
+**After some hours no site sends any more; the gateway logs show `NO MONEY: wallet C ...` (older scripts: `p0-lib.sh: line 176: null: unbound variable`).**
+**Cause:** the gateway wallet has used up its money (every batch costs about 0.0126 ADA). Until 27 November 2026 the wallets got only
+20 ADA, enough for about 1,200 batches (a few hours), and the scripts then spent the 5 ADA collateral coin as well.
+**Fix:** `./experiments/demo/sites.sh topup` (also while the sites run; it needs the current scripts, which it copies itself). Waiting batches
+are kept and sent afterwards. Do not restart the chain. See [demo README, Money of the gateways](../experiments/demo/README.md#money-of-the-gateways).
+
 **The gateway log shows `submit command exit 1: ... BadInputsUTxO ...` and `not sent: ... (try 1 of 5)` right after a registry change.**
 Every batch transaction reads the registry coin. While the administrator's registry change waits in the mempool, the node refuses
 every new transaction that reads the old registry coin, so the gateway's batch fails until the change is in a block (seen in the

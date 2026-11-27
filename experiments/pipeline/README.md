@@ -260,7 +260,8 @@ Tests: `python3 -m unittest -v` in this folder (`test_confirm.py` covers the fol
 ## The web page
 
 `server.py` serves `page.html` and the data as JSON. It keeps everything in memory and rebuilds it from Kupo at start (no database of its own).
-A reader thread asks Kupo for new batches about every 2 s; a second thread asks the node for its tip every 2 s; a third reads the registry every 3 s.
+A reader thread asks Kupo for new batches about every 2 s; a second thread asks the node for its tip every 2 s; a third reads the registry every 3 s;
+a fourth reads the coins of the listed gateway wallets every 15 s.
 
 ```
 python3 server.py --port 8088 --kupo http://<pool-1 container ip>:1442     # page on 127.0.0.1:8088; all options: --help
@@ -288,6 +289,12 @@ The page has a header and three big view buttons, **Sensors**, **Trust** and **D
   measured from the node tip), and rolled back ones when there are any. **Check** next to a record compares the copy the gateway kept with the record on the chain
   (see below).
 * **Details (button):** chain tip, Kupo status, server time, counts, size of the registry list; technical tables of the latest batches (the totals final / waiting once above the list, a depth bar for each batch, **Rolled back** and warnings such as "identity mismatch" on a single batch) and of the gateways (addresses, receipts).
+
+**A wallet that runs out of money is shown.** Every batch costs its gateway a small fee. The server reads the coins of each listed wallet through Kupo
+(`/matches/<address>?unspent`, `reader.Wallets`) and uses the rules of `gw_utxos` (`../contract/in-container/p0-lib.sh`): the collateral coin (exactly 5 ADA, only lovelace)
+never pays; every other coin with only lovelace and receipts does. **Low** = the money lasts less than about one day (one batch per 10 s, 0.013 ADA each, about 112 ADA);
+**empty** = no coin of at least 2 ADA to pay with, or no collateral coin. Then the Overview's status line and the Sites table say so and name the command
+(`./experiments/demo/sites.sh topup`). While all is well nothing is shown.
 
 **Approved or not is read from the chain.** The registry (the list of approved gateway keys) is one coin at the administrator address that holds the registry token, with the list as its inline datum.
 The server finds that coin through Kupo (`/matches/<admin address>?unspent`, then `/datums/<hash>`), turns the list into key hashes and compares them with the key hash of each
@@ -339,8 +346,11 @@ All older fields are unchanged. New:
 * Every row of `gateways` also has `site` (display name or null), `region`, `sector`, `sensors` (sensors whose newest
   batch was signed by this gateway), `sensors_live` (of them, those that are not silent), `issues` (list of short
   texts) and `status`.
+* Every row of `gateways` also has `wallet`: null (not read yet, or not a listed gateway) or `{"state": "ok"|"low"|"empty",
+  "ada": money left for paying, "seconds_left", "text", "command"}` (`text` and `command` are null when all is well).
 * `status` is `issue` when `issues` is not empty, else `waiting` when the gateway has sent no batch yet, else `active`.
-  A problem is one of these (in this order): `not on the approved list` (the registry says no; not shown while the list is
+  A problem is one of these (in this order): an empty wallet (the text of `wallet`; a low wallet is only a warning and is not in
+  `issues`); `not on the approved list` (the registry says no; not shown while the list is
   unknown); `no new batch for N s` (more than 2 x `--silent-after`); `VIN_003 (humidity) sends no data for N s`
   (a silent sensor, one text each); `SOL_002 (power) out of range: 260.0 kW` (the newest value of a sensor).
 * `history`: `{"minutes": 30, "rows": [{"t": ..., "readings": n, "by_sector": {...}}, ...]}`. One row for each of the last

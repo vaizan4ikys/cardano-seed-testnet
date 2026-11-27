@@ -5,8 +5,12 @@
 # the same time (each one refuses to start while the other one runs).
 #
 #   ./sites.sh setup     ONCE per chain (safe to repeat): copies the in-container scripts into pool 1's container, makes and
-#                        funds the wallets C, D, E, F (p1-sites.sh), puts them on the registry list (p1-enroll.sh) and
-#                        writes experiments/pipeline/sites.json (id, name, region, sector, wallet address of each site)
+#                        funds the wallets C, D, E, F (p1-sites.sh; a wallet that runs low is topped up), puts them on the
+#                        registry list (p1-enroll.sh) and writes experiments/pipeline/sites.json (id, name, region, sector,
+#                        wallet address of each site)
+#   ./sites.sh topup     money for the gateway wallets (A to F), also while the sites run: a wallet with less than 3,500
+#                        ADA is filled to 5,000 ADA, a missing collateral coin is made (p1-topup.sh). Nothing is stopped;
+#                        batches that waited for money are sent by themselves. Safe to repeat.
 #   ./sites.sh start     preflight, then the page server, 4 gateways and 4 groups of sensors (26); leaves everything
 #                        running; prints the address of the page and the ssh tunnel command
 #   ./sites.sh stop      sensors first (waits for them), then the gateways, then the page server
@@ -35,10 +39,14 @@
 # Each sensor group also keeps its waiting readings in /tmp/sites-logs/queue-<letter>.jsonl. A new run (stop, start)
 # uses the same files, so readings that waited while a gateway was away are delivered after the restart.
 # Needs: pipeline/sensor.py --prefix / --kinds, pipeline/server.py --only-listed (the page code of the same branch).
+# Money: a site sends one batch per 10 s, about 0.0126 ADA each: 5,000 ADA last about 6 weeks. setup and topup (and
+# dashboard.sh start) fill the wallets; start does not. The page warns when a wallet has less than about a day left.
 #
 # TESTED on 20 November 2026 on the VM, local mode, on a real chain: setup, start, status, stop, and the rehearsal of
 # the leader demo (demo.sh) next to it, all steps PASS. Mac -> VM mode (seedvm), 26 November 2026, called by
 # dashboard.sh: setup, start, stop and the tunnel worked ("status" of this script was not run from the Mac).
+# 27 November 2026, from the Mac, while the sites were running: topup (filled A to F, and a second run did nothing).
+# Not run on the real VM: setup with the new funding on a new chain (p1-sites.sh alone was run on funded wallets).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/experiments/demo
@@ -90,7 +98,7 @@ STARTED=0                            # 1 while start has begun to start processe
 usage() { sed -n '2,/^set -u$/p' "$0" | sed '$d'; }
 for arg in "$@"; do
   case "$arg" in
-    setup|start|stop|status|tunnel|tunnel-stop) SUB=$arg;;
+    setup|start|stop|status|topup|tunnel|tunnel-stop) SUB=$arg;;
     --dry-run) DRY=1;;
     -h|--help) usage; exit 0;;
     *) echo "unknown argument $arg (try --help)"; exit 1;;
@@ -168,10 +176,15 @@ find_kupo_url() {
   KUPO_URL=http://$ip:$KUPO_PORT
 }
 
-# copy_scripts_into_container: the in-container scripts (contract + demo folders) into /tmp/p0-scripts of the container
+# copy_scripts_into_container: the in-container scripts (contract + demo folders) into /tmp/p0-scripts of the container.
+# Safe while the gateways send: the files go into a second folder first and are then moved over one by one (a move
+# replaces a file in one step). A gateway must never run a half-copied script: bash would end with code 2, which
+# means "refused for good", and the batch would be given up.
 copy_scripts_into_container() {
-  vmd "cd $REPO/experiments && docker exec $CTR mkdir -p $SCRIPTS_IN_CTR &&" \
-      "docker cp contract/in-container/. $CTR:$SCRIPTS_IN_CTR/ && docker cp demo/in-container/. $CTR:$SCRIPTS_IN_CTR/" \
+  local new=$SCRIPTS_IN_CTR.new
+  vmd "cd $REPO/experiments && docker exec $CTR mkdir -p $SCRIPTS_IN_CTR $new &&" \
+      "docker cp contract/in-container/. $CTR:$new/ && docker cp demo/in-container/. $CTR:$new/ &&" \
+      "docker exec $CTR sh -c 'mv -f $new/* $SCRIPTS_IN_CTR/'" \
     || stop_here "could not copy the scripts into the container"
 }
 
@@ -219,14 +232,17 @@ trap close_master EXIT
 # setup
 # ======================================================================================================
 
-# fund_wallets: make and fund the wallets C..F (p1-sites.sh); prints its output
-fund_wallets() {
-  local out rc
-  [ $DRY = 1 ] && { ctr bash $SCRIPTS_IN_CTR/p1-sites.sh $MAGIC; return 0; }
-  out=$(ctr bash $SCRIPTS_IN_CTR/p1-sites.sh $MAGIC); rc=$?
+# run_funding HINT SCRIPT [ARG...]: run a funding script of the container and print its output; stops when it fails
+run_funding() {
+  local hint=$1 script=$2 out rc; shift 2
+  [ $DRY = 1 ] && { ctr bash $SCRIPTS_IN_CTR/$script $MAGIC "$@"; return 0; }
+  out=$(ctr bash $SCRIPTS_IN_CTR/$script $MAGIC "$@"); rc=$?
   [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/  /'
-  [ $rc = 0 ] || stop_here "p1-sites.sh failed" "run ./sites.sh setup again: it takes over what an earlier run did"
+  [ $rc = 0 ] || stop_here "$script failed" "$hint"
 }
+
+# fund_wallets: make the wallets C..F and give them money (p1-sites.sh)
+fund_wallets() { run_funding "run ./sites.sh setup again: it takes over what an earlier run did" p1-sites.sh; }
 
 # enrol_wallets: put C..F on the registry list (p1-enroll.sh; one registry change at a time, 10 to 30 s each)
 enrol_wallets() {
@@ -303,6 +319,18 @@ cmd_setup() {
   write_sites_json
   say
   say "setup done. Site file: $SITES_JSON on $HLBL. Next: ./sites.sh start"
+}
+
+# ======================================================================================================
+# topup
+# ======================================================================================================
+cmd_topup() {
+  hr "topup: money for the gateway wallets"
+  local_checks
+  sync_files
+  find_ctr
+  copy_scripts_into_container
+  run_funding "run ./sites.sh topup again" p1-topup.sh        # every wallet A to F that exists
 }
 
 # ======================================================================================================
@@ -595,6 +623,7 @@ case $SUB in
   start) cmd_start;;
   stop) cmd_stop;;
   status) cmd_status;;
+  topup) cmd_topup;;
   tunnel) start_tunnel;;
   tunnel-stop) stop_tunnel;;
 esac

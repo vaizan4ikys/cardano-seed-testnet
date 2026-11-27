@@ -4,6 +4,10 @@ Run:  python3 -m unittest -v test_reader   (in this folder; Python 3.8 or newer)
 """
 import json
 import os
+import re
+import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -1149,6 +1153,277 @@ class OverviewStateTest(unittest.TestCase):
         ag = self.make(FOUR_SITES).state()["overview"]["agriculture"]
         self.assertEqual((ag["sites"], ag["soil"], ag["advice"]), ([], [], []))
         self.assertEqual(self.make(FOUR_SITES).state()["overview"]["energy"]["sites"], [])
+
+
+
+# ---------------------------------------------------------------- the wallets of the gateways
+
+ADA = 1000000
+CONTRACT_SCRIPTS = os.path.join(server.HERE, "..", "contract", "in-container")
+TOPUP_SCRIPT = os.path.join(server.HERE, "..", "demo", "in-container", "p1-topup.sh")
+OTHER_POLICY = "f" * 56
+
+
+def coin(ada, receipts=0, foreign=0):
+    """One coin of a wallet: (lovelace, assets as {(policy, asset name in hex): amount})."""
+    assets = {}
+    if receipts:
+        assets[(POLICY, reader.RECEIPT_HEX)] = receipts
+    if foreign:
+        assets[(OTHER_POLICY, "aa")] = foreign
+    return int(round(ada * ADA)), assets
+
+
+def kupo_coins(coins):
+    """The coins as Kupo lists them."""
+    return [{"value": {"coins": lovelace, "assets": {"%s.%s" % key: n for key, n in assets.items()}}}
+            for lovelace, assets in coins]
+
+
+def cli_coins(coins):
+    """The coins as "cardano-cli query utxo --output-json" lists them (ids t0#0, t1#0 ...)."""
+    out = {}
+    for i, (lovelace, assets) in enumerate(coins):
+        value = {"lovelace": lovelace}
+        for (policy, name), n in assets.items():
+            value.setdefault(policy, {})[name] = n
+        out["t%d#0" % i] = {"value": value}
+    return out
+
+
+# name -> (coins, state of the wallet, number of the coin that pays (None = nothing can be sent))
+WALLETS = {
+    "fresh": ([coin(5000), coin(5)], "ok", 0),
+    "paying coin smaller than the collateral": ([coin(5), coin(3, receipts=900)], "low", 1),
+    "several old coins with receipts": ([coin(4.9, receipts=1209), coin(5), coin(4.8, receipts=1),
+                                         coin(5000), coin(900, receipts=7)], "ok", 3),
+    "old coins only": ([coin(4.994621, receipts=1209), coin(5), coin(4.987583, receipts=1)], "low", 0),
+    "the collateral coin was spent as payment": ([coin(4.994621, receipts=1209), coin(4.987583, receipts=1)],
+                                                 "empty", None),
+    "only the collateral": ([coin(5)], "empty", None),
+    "two collateral coins": ([coin(5), coin(5)], "empty", None),
+    "paying coin used up": ([coin(1.9, receipts=2000), coin(5)], "empty", None),
+    "a coin with another token is not touched": ([coin(9000, foreign=1), coin(200, receipts=2), coin(5)], "ok", 1),
+    "nothing": ([], "empty", None),
+}
+
+
+class WalletReportTest(unittest.TestCase):
+    def test_states(self):
+        for name, (coins, state, _) in WALLETS.items():
+            with self.subTest(name):
+                got = reader.wallet_report(kupo_coins(coins))
+                self.assertEqual(got["state"], state)
+                if state == "ok":
+                    self.assertEqual((got["text"], got["command"]), (None, None))
+                else:
+                    self.assertTrue(got["text"].endswith("Run: " + reader.TOPUP_COMMAND), got["text"])
+                    self.assertEqual(got["command"], reader.TOPUP_COMMAND)
+
+    def test_low_means_less_than_about_a_day(self):
+        day = reader.LOW_WALLET_SECONDS // reader.BATCH_SECONDS * reader.BATCH_FEE_LOVELACE
+        enough = day + reader.MIN_PAY_LOVELACE
+        self.assertEqual(reader.wallet_report(kupo_coins([coin(enough / ADA), coin(5)]))["state"], "ok")
+        low = reader.wallet_report(kupo_coins([coin((enough - reader.BATCH_FEE_LOVELACE) / ADA), coin(5)]))
+        self.assertEqual(low["state"], "low")
+        self.assertIn("about 23 hours", low["text"])
+        self.assertIn("less than 1 hour", reader.wallet_report(kupo_coins([coin(3), coin(5)]))["text"])
+
+    def test_the_collateral_coin_is_not_counted_as_money(self):
+        got = reader.wallet_report(kupo_coins([coin(5), coin(102, receipts=3)]))
+        self.assertEqual(got["ada"], 100.0)
+
+    def test_numbers_are_those_of_the_scripts(self):
+        with open(os.path.join(CONTRACT_SCRIPTS, "p0-lib.sh"), encoding="utf-8") as f:
+            lib = f.read()
+        for name in ("COLL_LOVELACE", "MIN_PAY_LOVELACE"):
+            self.assertEqual(int(re.search(r"^%s=(\d+)" % name, lib, re.M).group(1)), getattr(reader, name))
+        self.assertIn('TOPUP_COMMAND="%s"' % reader.TOPUP_COMMAND, lib)
+
+
+class WalletKupo:
+    """Answers /matches/<address>?unspent from a dict address -> coins."""
+
+    def __init__(self):
+        self.coins, self.down, self.asked = {ADDR_A: [coin(5000), coin(5)], ADDR_B: []}, False, []
+
+    def _get(self, path, **params):
+        self.asked.append(path)
+        if self.down:
+            raise OSError("down")
+        return kupo_coins(self.coins[path.split("/")[2].split("?")[0]]), {}
+
+
+class WalletsPollTest(unittest.TestCase):
+    def test_poll_keeps_the_last_report(self):
+        kupo, logged = WalletKupo(), []
+        wallets = reader.Wallets(kupo, [ADDR_A, ADDR_B], log=logged.append)
+        self.assertIsNone(wallets.info(ADDR_A))                      # not read yet
+        self.assertTrue(wallets.poll())
+        self.assertEqual(kupo.asked[0], "/matches/%s?unspent" % ADDR_A)
+        self.assertEqual((wallets.info(ADDR_A)["state"], wallets.info(ADDR_B)["state"]), ("ok", "empty"))
+        self.assertIsNone(wallets.info(ADDR_X))
+        kupo.down = True
+        self.assertFalse(wallets.poll())
+        self.assertFalse(wallets.poll())
+        self.assertEqual(wallets.info(ADDR_A)["state"], "ok")
+        self.assertEqual(len(logged), 1)                             # said once, not at every poll
+
+    def test_state_of_the_page(self):
+        kupo = WalletKupo()
+        kupo.coins[ADDR_A] = [coin(50), coin(5)]                     # low: a warning, but the site is not a problem
+        wallets = reader.Wallets(kupo, [ADDR_A, ADDR_B], log=lambda m: None)
+        wallets.poll()
+        chain, tip = FakeKupo(), FakeTip()
+        chain.add(4990, "t1", vineyard_obj())
+        chain.add(4991, "t2", solar_obj(), owner=ADDR_B)
+        rd = reader.Reader(chain, tip, gateways=SITES, silent_after=90, clock=FakeClock(NOW), log=lambda m: None,
+                           wallets=wallets)
+        rd.poll_tip()
+        rd.poll_once()
+        low, empty = rd.state()["gateways"]
+        self.assertEqual((low["wallet"]["state"], low["status"], low["issues"]), ("low", "active", []))
+        self.assertEqual((empty["wallet"]["state"], empty["status"]), ("empty", "issue"))
+        self.assertEqual(empty["issues"][0], empty["wallet"]["text"])
+
+    def test_without_wallets(self):
+        rd = reader.Reader(FakeKupo(), FakeTip(), gateways=SITES, log=lambda m: None)
+        self.assertEqual([g["wallet"] for g in rd.state()["gateways"]], [None, None])
+
+
+# A stand-in for cardano-cli: the wallets are the files <fake dir>/<address>.json; "build-raw" is only recorded.
+FAKE_CLI = """#!%s
+import json, os, sys
+d, a = os.environ["FAKE_DIR"], sys.argv[1:]
+def after(option):
+    return a[a.index(option) + 1]
+command = " ".join(a[1:3])
+if command == "transaction policyid":
+    print(os.environ["FAKE_POLICY"])
+elif command == "query utxo":
+    if "--tx-in" in a:
+        print('{"lovelace": 1}')
+    else:
+        name = os.path.join(d, after("--address") + ".json")
+        print(open(name).read() if os.path.exists(name) else "{}")
+elif command == "address build":
+    print("addr_genesis")
+elif command == "transaction build-raw":
+    open(after("--out-file"), "w").write("raw")
+    open(os.path.join(d, "built.json"), "w").write(json.dumps(a))
+elif command == "transaction calculate-min-fee":
+    print("1000 Lovelace")
+elif command == "transaction sign":
+    open(after("--out-file"), "w").write("signed")
+elif command == "transaction txid":
+    print("c" * 64)
+elif command == "transaction submit":
+    open(os.path.join(d, "submitted"), "a").write("x")
+elif command == "query tx-mempool":
+    print("false")
+elif command == "query tip":
+    n = os.path.join(d, "tip")
+    block = int(open(n).read()) + 1 if os.path.exists(n) else 1
+    open(n, "w").write(str(block))
+    print(json.dumps({"block": block}))
+else:
+    sys.exit("fake cardano-cli: unknown " + command)
+""" % sys.executable
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("bash"), "jq or bash is not installed")
+class WalletScriptsTest(unittest.TestCase):
+    """gw_utxos / wallet_money (p0-lib.sh) and p1-topup.sh, run with a stand-in for cardano-cli."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = tmp.name
+        self.write("cardano-cli", FAKE_CLI)
+        self.write("flock", "#!/bin/sh\nexit 0\n")
+        for name in ("cardano-cli", "flock"):
+            os.chmod(os.path.join(self.dir, name), 0o755)
+        for name in ("pp.json", "gateway_write.plutus"):
+            self.write(name, "{}")
+        for wallet in "CD":
+            self.write("gw%s.addr" % wallet, "addr_%s" % wallet)
+        self.env = dict(os.environ, PATH=self.dir + os.pathsep + os.environ["PATH"], FAKE_DIR=self.dir,
+                        FAKE_POLICY=POLICY, P0_DIR=self.dir, P0_SCRIPTS=CONTRACT_SCRIPTS)
+
+    def write(self, name, text):
+        with open(os.path.join(self.dir, name), "w") as f:
+            f.write(text)
+
+    def wallet(self, address, coins):
+        self.write(address + ".json", json.dumps(cli_coins(coins)))
+
+    def bash(self, *args):
+        return subprocess.run(["bash"] + list(args), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, timeout=60)
+
+    def test_coin_choice_and_messages(self):
+        script = ('MAGIC=42; . "$P0_SCRIPTS/p0-lib.sh"; '
+                  'if gw_utxos C; then echo "PICK $PAY $PAYLOV $PAYTOK $COLL $COLLLOV"; else echo FAILED; fi; '
+                  'echo "MONEY $(wallet_money gwC.utxo.json)"')
+        for name, (coins, state, pays) in WALLETS.items():
+            with self.subTest(name):
+                self.wallet("addr_C", coins)
+                done = self.bash("-c", script)
+                self.assertEqual(done.stderr, "")
+                lines = done.stdout.strip().splitlines()
+                if pays is None:
+                    self.assertEqual(len(lines), 3, lines)           # one line says why, then FAILED and MONEY
+                    self.assertTrue(lines[0].startswith("NO MONEY: wallet C "), lines[0])
+                    self.assertTrue(lines[0].endswith("Run: " + reader.TOPUP_COMMAND), lines[0])
+                    self.assertEqual(lines[1], "FAILED")
+                else:
+                    self.assertEqual(len(lines), 2, lines)
+                    word, pay, lovelace, receipts, coll, coll_lovelace = lines[0].split()
+                    self.assertEqual((word, pay), ("PICK", "t%d#0" % pays))
+                    self.assertEqual(int(lovelace), coins[pays][0])
+                    self.assertEqual(int(receipts), coins[pays][1].get((POLICY, reader.RECEIPT_HEX), 0))
+                    self.assertEqual(coins[int(coll[1:-2])], coin(5))
+                    self.assertEqual(int(coll_lovelace), 5 * ADA)
+                money, collateral = lines[-1].split()[1:]
+                self.assertEqual(collateral, "yes" if coin(5) in coins else "no")
+                self.assertEqual(round(int(money) / 1e6, 1), reader.wallet_report(kupo_coins(coins))["ada"])
+
+    def outputs(self):
+        with open(os.path.join(self.dir, "built.json")) as f:
+            args = json.load(f)
+        return [args[i + 1] for i, x in enumerate(args) if x == "--tx-out"]
+
+    def topup(self):
+        self.write("addr_genesis.json", json.dumps({"g#0": {"value": {"lovelace": 10 ** 15}}}))
+        return self.bash(TOPUP_SCRIPT, "42")          # no wallet named: every wallet with keys (C and D here)
+
+    def test_topup_gives_only_what_is_missing(self):
+        self.wallet("addr_C", [coin(4.99, receipts=1209), coin(4.98, receipts=1)])     # no collateral, almost empty
+        self.wallet("addr_D", [coin(4000, receipts=3), coin(5)])                       # enough
+        done = self.topup()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        added = 4995 * ADA                       # 5000 minus the 5.97 ADA left for paying, rounded up to whole ADA
+        change = 10 ** 15 - added - 5 * ADA - 1000
+        self.assertEqual(self.outputs(), ["addr_genesis+%d" % change,                  # the change is output #0
+                                          "addr_C+%d" % added, "addr_C+%d" % (5 * ADA)])
+        self.assertIn("wallet D: 3998.000000 ADA left for paying: enough, nothing to do", done.stdout)
+        self.assertIn("TOPUP done: wallet(s) C,", done.stdout.splitlines()[-1])
+
+    def test_topup_only_restores_a_missing_collateral_coin(self):
+        self.wallet("addr_C", [coin(4000)])
+        self.wallet("addr_D", [coin(4000), coin(5)])
+        done = self.topup()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.outputs()[1:], ["addr_C+%d" % (5 * ADA)])
+
+    def test_topup_does_nothing_when_all_have_enough(self):
+        for address in ("addr_C", "addr_D"):
+            self.wallet(address, [coin(5000), coin(5)])
+        done = self.topup()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.splitlines()[-1], "TOPUP not needed: every wallet has enough")
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "built.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "submitted")))
 
 
 if __name__ == "__main__":

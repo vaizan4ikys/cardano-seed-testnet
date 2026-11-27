@@ -1,12 +1,13 @@
 #!/bin/bash
 # Runs INSIDE pool 1's container. One transaction from the funded genesis key utxo1 that pays every site gateway TWO coins:
-# a payment coin (LOVELACE, default 100 ADA) and a collateral coin (10 ADA). Waits until it is in a block.
+# a payment coin (LOVELACE, default 100 ADA) and a collateral coin (5 ADA: gw_utxos in p0-lib.sh knows the
+# collateral coin by exactly this amount). Waits until it is in a block.
 #   ms-fund.sh <magic> <address> [<address> ...]        (environment: LOVELACE, default 100000000)
 set -u
 export CARDANO_NODE_SOCKET_PATH=/node.socket
 cli() { cardano-cli conway "$@"; }
 MAGIC=$1; shift
-LOV=${LOVELACE:-100000000}; COL=10000000
+LOV=${LOVELACE:-100000000}; COL=5000000
 KEY=/cardano/utxo-keys/utxo1/utxo
 W=/tmp/ms-fund; rm -rf $W; mkdir -p $W; cd $W || exit 1
 ADDR=$(cli address build --payment-verification-key-file $KEY.vkey --testnet-magic "$MAGIC")

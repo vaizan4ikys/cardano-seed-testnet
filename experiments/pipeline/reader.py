@@ -14,6 +14,8 @@ What it does
   state()      everything the page shows, as plain data (lists, dicts, numbers, strings). Its "overview" block (see
                build_overview) gives the Overview page its sums, averages, batteries and watering advice ready-made.
   series()     every reading of selected sensors, for the history graphs and statistics (sensor_stats.py).
+  Wallets      asks Kupo for the coins of every listed gateway wallet (about every 15 s). A gateway pays a small fee
+               for every batch; state() says when a wallet is low or empty, and what to run then.
 
 Identity: the gateway id inside the metadata is only what the sender wrote. The real identity is the address of
 output #0 of the transaction (the change output at the gateway wallet). A table (gateways.json or sites.json: id ->
@@ -68,6 +70,14 @@ DEFAULT_MAGIC = 42           # network magic of net 1
 DEFAULT_REGISTRY_DIR = "/tmp/p0n"   # folder in pool 1's container with admin.addr, policy.id, token.hex
 FALLBACK_BLOCKS_PER_SLOT = 0.2      # used for depth estimates while the tip has no usable ratio yet
 MIN_LOOP_SLEEP_S = 0.2       # run_loop never spins faster than this
+# The wallet of a gateway. The first two numbers and the command are those of contract/in-container/p0-lib.sh
+# (test_reader.py checks that they are the same).
+COLL_LOVELACE = 5000000          # the collateral coin: only lovelace, exactly 5 ADA; never used to pay
+MIN_PAY_LOVELACE = 2000000       # a coin below 2 ADA no longer pays
+TOPUP_COMMAND = "./experiments/demo/sites.sh topup"
+BATCH_FEE_LOVELACE = 13000       # one batch costs about 0.0126 ADA (rounded up)
+BATCH_SECONDS = 10               # a site writes one batch every 10 s (demo/sites.sh)
+LOW_WALLET_SECONDS = 86400       # "low": the money lasts less than about one day
 # How long a block takes (state "seconds_per_block", for "about N minutes until final"), measured from the node tip:
 BLOCK_RATE_WINDOW_S = 600    # over the new blocks of the last 10 minutes ...
 BLOCK_RATE_MIN_BLOCKS = 12   # ... and only when at least this many blocks were counted
@@ -447,6 +457,66 @@ class Registry:
         return None if h is None else h in self.keys
 
 
+# ---------------------------------------------------------------- the wallets of the gateways
+
+def wallet_report(coins: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """What is left in a gateway wallet; coins = its unspent outputs as Kupo lists them. The same rules as gw_utxos in
+    p0-lib.sh: the collateral coin never pays; a coin that pays holds only lovelace and RECEIPT tokens.
+
+    -> {"state": "ok" | "low" | "empty", "ada": money left for paying, "seconds_left": about how long it lasts,
+        "text": plain words for the page (None when all is well), "command": what to run (None when all is well)}"""
+    collateral, money, biggest = False, 0, 0
+    for coin in coins:
+        value = coin.get("value") or {}
+        lovelace, assets = value.get("coins", 0), value.get("assets") or {}
+        if not assets and lovelace == COLL_LOVELACE:
+            collateral = True
+        elif all(asset.partition(".")[2] == RECEIPT_HEX for asset in assets):
+            money += max(lovelace - MIN_PAY_LOVELACE, 0)
+            biggest = max(biggest, lovelace)
+    seconds = money // BATCH_FEE_LOVELACE * BATCH_SECONDS
+    state, text = "ok", None
+    if biggest < MIN_PAY_LOVELACE:
+        state, text = "empty", "the wallet is empty, so no data reaches the blockchain"
+    elif not collateral:
+        state, text = "empty", "the wallet has no collateral coin, so no data reaches the blockchain"
+    elif seconds < LOW_WALLET_SECONDS:
+        hours = seconds // 3600
+        left = "less than 1 hour" if hours < 1 else "about %d hour%s" % (hours, "" if hours == 1 else "s")
+        state, text = "low", "the wallet is low: money for %s" % left
+    if text:
+        text += ". Run: " + TOPUP_COMMAND
+    return {"state": state, "ada": round(money / 1e6, 1), "seconds_left": seconds, "text": text,
+            "command": TOPUP_COMMAND if text else None}
+
+
+class Wallets:
+    """Reads the coins of the gateway wallets from Kupo and keeps one wallet_report for each address."""
+
+    def __init__(self, kupo: kupo_reader.Kupo, addresses: List[str], log: Callable[[str], None] = default_log):
+        self.kupo, self.addresses, self.log = kupo, list(addresses), log
+        self.reports: Dict[str, Dict[str, Any]] = {}
+        self.error: Optional[str] = None
+
+    def poll(self) -> bool:
+        """Read every wallet. Returns True when all were read; one that could not be read keeps its last report."""
+        error = None
+        for address in self.addresses:
+            try:
+                coins, _ = self.kupo._get("/matches/" + address + "?unspent")
+                self.reports[address] = wallet_report(coins)
+            except Exception as e:
+                error = str(e)
+        if error and not self.error:
+            self.log("wallets unreadable: %s" % error)
+        self.error = error
+        return error is None
+
+    def info(self, address: str) -> Optional[Dict[str, Any]]:
+        """The report of a wallet, or None when it has not been read (or is not a listed gateway)."""
+        return self.reports.get(address)
+
+
 # ---------------------------------------------------------------- the overview block
 # Built from the sensor rows of the state (the latest value of each sensor). With only_listed the rows of other
 # gateways are not there, so they do not count here either. The functions have no state: rows in, plain data out.
@@ -604,9 +674,11 @@ class Reader:
                  final_depth: int = 60, window: int = 300, silent_after: float = 30,
                  limits: Optional[Dict[str, Tuple[float, float]]] = None, receipt_policy: Optional[str] = None,
                  clock: Callable[[], float] = time.time, log: Callable[[str], None] = default_log,
-                 kupo_url: str = "", registry: Optional[Registry] = None, only_listed: bool = False):
+                 kupo_url: str = "", registry: Optional[Registry] = None, only_listed: bool = False,
+                 wallets: Optional[Wallets] = None):
         self.kupo, self.tip_source = kupo, tip_source
         self.registry = registry                                # Registry or None
+        self.wallets = wallets                                  # Wallets or None
         self.gateways = normalize_gateways(gateways)           # id -> site (both file formats are accepted)
         self.names = {g["address"]: n for n, g in self.gateways.items()}  # address -> id
         self.only_listed = only_listed          # True: only the gateways of the table appear in the state
@@ -940,7 +1012,8 @@ class Reader:
     def _gateway_row(self, name: Optional[str], addr: str, g: Optional[Dict[str, Any]], now: float,
                      sensors: List[Dict[str, Any]]) -> Dict[str, Any]:
         """One gateway as the page shows it; g = its totals (None if it has sent no batch), sensors = the sensor
-        rows of this gateway. "name" is the gateway id; "site", "region" and "sector" come from the site file."""
+        rows of this gateway. "name" is the gateway id; "site", "region" and "sector" come from the site file;
+        "wallet" is the wallet_report of its address (None when it is not known)."""
         site = self.gateways.get(name) or {}
         row = {"name": name, "address": addr, "batches": g["batches"] if g else 0,
                "readings": g["readings"] if g else 0,
@@ -948,15 +1021,20 @@ class Reader:
                "last_slot": g["last_slot"] if g else None, "receipts": g["receipts"] if g else None,
                "approved": self.registry.approved(addr) if self.registry else None,
                "site": site.get("name"), "region": site.get("region"), "sector": site.get("sector"),
-               "sensors": len(sensors), "sensors_live": sum(1 for s in sensors if not s["silent"])}
+               "sensors": len(sensors), "sensors_live": sum(1 for s in sensors if not s["silent"]),
+               "wallet": self.wallets.info(addr) if self.wallets else None}
         row["issues"] = self._gateway_issues(row, sensors)
         row["status"] = self._gateway_status(row)
         return row
 
     def _gateway_issues(self, row: Dict[str, Any], sensors: List[Dict[str, Any]]) -> List[str]:
-        """Short plain-English texts, one per problem of a gateway, most important first: not on the approved list,
-        no new batch for a long time, a silent sensor, a latest value out of range."""
+        """Short plain-English texts, one per problem of a gateway, most important first: an empty wallet (a wallet
+        that is only low is no problem yet: the page shows it from row["wallet"]), not on the approved list, no new
+        batch for a long time, a silent sensor, a latest value out of range."""
         issues = []
+        wallet = row.get("wallet")
+        if wallet and wallet["state"] == "empty":
+            issues.append(wallet["text"])
         if row["approved"] is False:
             issues.append("not on the approved list")
         age = row["last_batch_age"]
