@@ -9,7 +9,18 @@
 #   ./experiments/demo/dashboard.sh stop       stop the sites, close the ssh tunnel, let the Mac sleep again.
 #                                              The chain and the VM keep running.
 #   ./experiments/demo/dashboard.sh status     the VM, the chain, the sites, the page and the keep-awake; changes nothing
-#   --yes                                      start: build a new chain without asking, when one is needed
+#   ./experiments/demo/dashboard.sh start --new    (or only: --new)
+#                                              build a new chain EVEN IF the running one is alive, then go on like start.
+#                                              It asks first: the old test records (the chain, its keys and registry) are
+#                                              erased, and the VM clock is set from the Mac. Only a new chain sets that
+#                                              clock again (it falls behind while the Mac sleeps).
+#                                              BEFORE THE PRESENTATION: run it at least 30 minutes ahead, and rehearse a
+#                                              few days early.
+#   --yes                                      start: build a new chain without asking (with --new, or when one is needed)
+#
+# Before a new chain stops or erases anything, it is checked that it can be built (fresh.sh --check, and the page port
+# on the Mac). If a build stops half way, run start again: it asks to build another chain, or finishes the one that is
+# there. The last line of start is the measured difference between the VM clock and the Mac clock.
 #
 # It only decides what is needed; the work is done by fresh.sh (new chain) and sites.sh (the four sites and the tunnel).
 # Settings (environment): VMX and VMRUN (the virtual machine and VMware's tool), CHAIN_HOST (ssh name of the VM, default
@@ -17,8 +28,9 @@
 #
 # TESTED on 26 November 2026 from the Mac against seedvm, on a chain that was already running: start (three times,
 # also after a stop), status and stop worked; 4 sites and 26 live sensors on the page.
-# NOT run on the real VM: starting the VM (it was already on) and building a new chain through this command (that path
-# and the failure messages were only tried with stand-ins for ssh, rsync and VMware).
+# NOT run on the real VM: starting the VM (it was already on), building a new chain through this command (with or
+# without --new), finishing a half-built chain and the clock line. Those paths and the failure messages were only tried
+# with stand-ins (for ssh, rsync, VMware, fresh.sh and sites.sh: test_dashboard.sh).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/experiments/demo
@@ -37,6 +49,7 @@ DOCKER_WAIT=60; DOCKER_POLL=3       # a VM that just started needs a moment unti
 BLOCK_WAIT=60; BLOCK_POLL=3         # no new block for 60 s = the chain stands still (a block comes about every 5 s)
 PAGE_WAIT=20                        # seconds to wait for the page after the ssh tunnel was opened
 AWAKE_PID=/tmp/dashboard-caffeinate.pid
+SITES_TUNNEL_PID=/tmp/sites-tunnel.pid # the ssh tunnel to the page (see sites.sh)
 DEMO_TUNNEL_PID=/tmp/demo-tunnel.pid   # the ssh tunnel of the leader demo (demo.sh); it uses the same port
 SITES_LOGDIR=/tmp/sites-logs        # on the VM: pid file and logs of the sites (see sites.sh)
 DEMO_LOGDIR=/tmp/demo-logs          # on the VM: the same for the leader demo
@@ -44,17 +57,18 @@ SITE_PROCESSES=9                    # page server + 4 gateways + 4 groups of sen
 ALL_ENROLLED="SITES C=enrolled D=enrolled E=enrolled F=enrolled"     # last line of "p1-sites.sh <magic> list"
 SSHO="-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15"   # BatchMode: never ask for a password
 
-COMMAND=start; YES=0
+COMMAND=start; YES=0; NEW=0
 for arg in "$@"; do
   case "$arg" in
     start|stop|status) COMMAND=$arg;;
+    --new) NEW=1;;
     --yes) YES=1;;
     -h|--help) sed -n '2,/^set -u$/p' "$0" | sed '$d'; exit 0;;
     *) echo "unknown argument $arg (try --help)"; exit 1;;
   esac
 done
 
-. "$HERE/host.sh"       # CHAIN_HOST, LOCAL, vm()
+. "$HERE/host.sh"       # CHAIN_HOST, LOCAL, UNFINISHED_MARK, vm()
 export CHAIN_HOST
 
 say() { printf '%s\n' "$*"; }
@@ -62,6 +76,9 @@ step() { printf '\n######## %s\n' "$*"; }
 # die TEXT: one plain line that says what is wrong and what to do
 die() { say "STOP: $*"; exit 1; }
 AGAIN="then run ./experiments/demo/dashboard.sh again"
+AGAIN_START=$AGAIN        # AGAIN goes back to this once the new chain is there
+[ $NEW = 0 ] || [ $COMMAND = start ] || die "--new works only with start (it builds a new chain); nothing was done."
+[ $NEW = 0 ] || AGAIN="then run ./experiments/demo/dashboard.sh start --new again"
 
 # ======================================================================================================
 # The Mac: keep it awake (a sleeping Mac stops the VM, and a chain that stood still too long is dead)
@@ -202,37 +219,81 @@ chain_usable() {
   esac
 }
 
+# own_tunnel PIDFILE: true when the process of PIDFILE runs and is an ssh tunnel on the page port
+own_tunnel() {
+  local pid
+  pid=$(cat "$1" 2> /dev/null) || return 1
+  ps -p "$pid" -o command= 2> /dev/null | grep -q -- "-L $PORT:"
+}
+
+# check_new_chain: what can be checked before the old chain and its sites are touched; stops the script when it fails
+check_new_chain() {
+  say "  checking that a new chain can be built (nothing is stopped or erased yet) ..."
+  "$HERE/fresh.sh" --check \
+    || die "a new chain cannot be built now; nothing was stopped or erased. Read the STOP line above, fix it, $AGAIN."
+  # another program on the page port would keep the new sites from starting
+  if ! own_tunnel $SITES_TUNNEL_PID && ! own_tunnel $DEMO_TUNNEL_PID \
+     && (exec 3<> /dev/tcp/127.0.0.1/$PORT) 2> /dev/null; then
+    die "another program uses port $PORT on the Mac (lsof -i :$PORT); nothing was stopped or erased. Close it, $AGAIN."
+  fi
+}
+
 confirm_new_chain() {
   local answer=""
   say "  $PROBLEM."
-  say "  A new chain is needed. It ERASES the old test records (the old chain, its keys and its registry)."
+  say "  A new chain ERASES the old test records: the old chain with everything stored on it, its keys (administrator"
+  say "  and gateway wallets) and its registry (the list of approved gateways). The sites are stopped first, and the"
+  say "  clock of $CHAIN_HOST is set from the Mac clock. Building takes several minutes."
   [ $YES = 1 ] && return 0
   printf '  Type yes to build a new chain: '
   { read -r answer < /dev/tty; } 2> /dev/null || say            # no terminal: end the line, the answer stays empty
-  [ "$answer" = yes ] || die "no new chain was built and nothing was erased; $AGAIN and type yes (or add --yes)."
+  [ "$answer" = yes ] \
+    || die "no new chain was built; nothing was stopped or erased. To build one, $AGAIN and type yes (or add --yes)."
 }
 
 build_new_chain() {
+  check_new_chain
   confirm_new_chain
   # processes of the old chain would make the checks of fresh.sh and sites.sh fail
   "$HERE/sites.sh" stop || die "the old sites could not be stopped; read the lines above, $AGAIN."
   remote $DEMO_LOGDIR stop-all || die "the old leader demo could not be stopped; check the VM, $AGAIN."
-  "$HERE/fresh.sh" --yes || die "building the new chain failed; read the STOP line above, fix it, $AGAIN."
-  # readings that still wait belong to the old chain: do not send them to the new one
-  vm "rm -f $SITES_LOGDIR/queue-*.jsonl"
+  "$HERE/fresh.sh" --yes \
+    || die "building the new chain failed and the sites are stopped; read the STOP line above, fix it, $AGAIN."
+  AGAIN=$AGAIN_START      # the new chain is there: a later failure must not lead to building yet another one
   find_container || die "lost the connection to $CHAIN_HOST; check the VM, $AGAIN."
+}
+
+# finish_build: a build that stopped in step 8, 9 or 10 of fresh.sh leaves a chain that looks usable (blocks and a
+# registry) but is not complete. fresh.sh keeps a note on the VM until its last step has passed: while it is there,
+# the last steps are run here. Nothing is erased.
+finish_build() {
+  local note
+  note=$(vm "test -f $UNFINISHED_MARK && echo yes || echo no" | tail -1)
+  case "$note" in
+    no) return 0;;
+    yes) ;;
+    *) die "could not look at $CHAIN_HOST (nothing was erased); check the VM, $AGAIN.";;
+  esac
+  say "  the last build of this chain did not finish: finishing it (nothing is erased)"
+  "$HERE/sites.sh" stop || die "the sites could not be stopped; read the lines above, $AGAIN."
+  "$HERE/fresh.sh" --from 8 --yes \
+    || die "finishing the chain failed; read the STOP line above, fix it, $AGAIN (--new builds another chain instead)."
 }
 
 ensure_chain() {
   wait_for_docker
-  if chain_usable; then
-    say "  the chain is alive (block $BLOCK): using it, nothing is built"
+  if [ $NEW = 1 ]; then
+    PROBLEM="You asked for a new chain (--new)"
+    build_new_chain
+  elif chain_usable; then
+    say "  the chain is alive (block $BLOCK): using it, no new chain is built"
+    finish_build
   else
     build_new_chain
   fi
   # Kupo (the program that reads the chain for the page) is not restarted with the VM; "start" is safe to repeat
   vm "cd $REPO/experiments/pipeline && ./kupo.sh start" > /dev/null \
-    || die "Kupo did not start; on the VM run 'cd $REPO/experiments/pipeline && ./kupo.sh start' to see why."
+    || die "Kupo did not start; run 'cd $REPO/experiments/pipeline && ./kupo.sh start' on the VM to see why, $AGAIN."
 }
 
 # ======================================================================================================
@@ -254,9 +315,7 @@ sites_healthy() {
 
 # close the leader demo's tunnel if it was left open (only called when the demo itself does not run)
 close_old_demo_tunnel() {
-  local pid
-  pid=$(cat "$DEMO_TUNNEL_PID" 2> /dev/null) || return 0
-  ps -p "$pid" -o command= 2> /dev/null | grep -q -- "-L $PORT:" && kill "$pid"
+  own_tunnel "$DEMO_TUNNEL_PID" && kill "$(cat "$DEMO_TUNNEL_PID")"
   rm -f "$DEMO_TUNNEL_PID"
 }
 
@@ -294,6 +353,18 @@ ensure_tunnel() {
   die "the page does not answer at $URL (see /tmp/sites-tunnel.log); run './experiments/demo/dashboard.sh stop', $AGAIN."
 }
 
+# say_clock: one line with the difference between the VM clock and the Mac clock, measured now (to about 1 s)
+say_clock() {
+  local before vm_time after difference hint=""
+  before=$(date +%s); vm_time=$(vm "date +%s" | tail -1); after=$(date +%s)
+  case "$vm_time" in
+    ''|*[!0-9]*) say "Clocks: the difference between the VM and the Mac could not be measured."; return 0;;
+  esac
+  difference=$((vm_time - (before + after) / 2))
+  [ ${difference#-} -le 60 ] || hint=" Only a new chain sets the VM clock again (start --new)."
+  say "Clocks: the VM differs from the Mac by $difference s (VM minus Mac, measured now).$hint"
+}
+
 # ======================================================================================================
 # The three commands
 # ======================================================================================================
@@ -307,6 +378,7 @@ cmd_start() {
   say
   say "READY. The dashboard is at $URL"
   say "To stop it: ./experiments/demo/dashboard.sh stop"
+  say_clock
 }
 
 cmd_stop() {

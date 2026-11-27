@@ -9,7 +9,8 @@
 # In local mode the repository must be in $HOME/cardano-seed-testnet (the commands on the chain host use paths
 # relative to $HOME, for example cardano-seed-testnet/experiments/...).
 #
-# What it provides: CHAIN_HOST, LOCAL (1 or 0), SEEDPATH, SEEDPY, and the functions vm, push, local_repo_ok.
+# What it provides: CHAIN_HOST, LOCAL (1 or 0), SEEDPATH, SEEDPY, UNFINISHED_MARK, and the functions vm, push,
+# local_repo_ok.
 
 case "$(uname -s)" in
   Linux) CHAIN_HOST=${CHAIN_HOST:-local} ;;
@@ -25,6 +26,11 @@ SEEDPATH='${SEED_EMULATOR:-$HOME/seed-emulator}'
 # Same use:
 #   vm "PYTHONPATH=$SEEDPATH $SEEDPY -c 'import seedemu'"
 SEEDPY='$(. "$HOME/'${REPO:-cardano-seed-testnet}'/scripts/tools.sh" > /dev/null 2>&1; seed_python 2> /dev/null || echo python3)'
+
+# A file on the chain host that says "a new chain is being built": fresh.sh makes it before it stops the old chain and
+# removes it after its last step. While it is there, dashboard.sh finishes the build before it uses the chain.
+# (The CHAIN HOST expands the "~".)
+UNFINISHED_MARK='~/fresh-unfinished'
 
 # Lines that the ssh client prints about its key exchange; they are noise.
 SSH_NOISE="post-quantum|vulnerable|upgraded"

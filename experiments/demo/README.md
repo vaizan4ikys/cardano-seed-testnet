@@ -24,7 +24,8 @@ The demo proves four things:
 | `demo.sh` | the demo: `--prepare` before the talk, `--show` in the talk (4 live steps), `--step 6` after; without option the whole rehearsal (steps 0 to 6) |
 | `fresh.sh` | from nothing to a ready demo: new chain, contract, registry, gateway wallets. Tested end to end on 13 November 2026 |
 | `remote.sh` | helper that starts/stops the demo processes, keeps a pid file, counts log lines |
-| `dashboard.sh` | one command on the Mac for the presentation dashboard: `start`, `stop`, `status` (see [Presentation dashboard](#presentation-dashboard)) |
+| `dashboard.sh` | one command on the Mac for the presentation dashboard: `start`, `start --new`, `stop`, `status` (see [Presentation dashboard](#presentation-dashboard)) |
+| `test_dashboard.sh` | test of `dashboard.sh start --new` and of the new checks of `fresh.sh`, with stand-ins instead of the VM (runs on the Mac, changes nothing real) |
 | `sites.sh` | the presentation dashboard: `setup`, `start`, `stop`, `status`, `topup` for 4 named sites with 26 live sensors in all (see [Presentation dashboard](#presentation-dashboard)) |
 | `in-container/p1-list.sh` | shows who is on the registry list (runs inside the pool-1 container) |
 | `in-container/p1-fund.sh` | funds the wallets of gateway A and B (used by `fresh.sh`) |
@@ -89,9 +90,10 @@ Everything in the guide below is the same in both modes; only where the logs and
 In the repository folder on the Mac:
 
 ```
-./experiments/demo/dashboard.sh            # start (the same as: dashboard.sh start)
-./experiments/demo/dashboard.sh stop       # stop the sites, close the tunnel, let the Mac sleep again
-./experiments/demo/dashboard.sh status     # is the Mac kept awake, does the VM answer, chain, sites, page
+./experiments/demo/dashboard.sh              # start (the same as: dashboard.sh start)
+./experiments/demo/dashboard.sh start --new  # the same, but build a NEW chain first (erases the old one; asks)
+./experiments/demo/dashboard.sh stop         # stop the sites, close the tunnel, let the Mac sleep again
+./experiments/demo/dashboard.sh status       # is the Mac kept awake, does the VM answer, chain, sites, page
 ```
 
 `start` does this, in this order (running it a second time is harmless):
@@ -99,10 +101,31 @@ In the repository folder on the Mac:
 1. Keeps the Mac awake (`caffeinate`) until `stop`. It warns when the Mac runs on battery: plug in the charger and keep the lid open.
 2. Starts the VM `seedvm` (no window) when it does not answer.
 3. Copies the code (the files git tracks) to the VM. Nothing is deleted there; results folders and `gateways.json` are left alone.
-4. Uses the running chain. Only when there is no chain, it stands still or it has no registry, it says why and asks you to type `yes`:
-   a new chain **erases the old test records** (`--yes` does not ask). It then runs `fresh.sh`, which also sets the VM clock. This takes several minutes.
+4. Uses the running chain. A new one is built only when there is no chain, it stands still or it has no registry, or when you ask for it
+   with `--new` (see [A new chain](#a-new-chain-start---new)). Before that it says why and asks you to type `yes`.
 5. Sets up and starts the four sites (`sites.sh`; skipped when they already run and are healthy), opens the ssh tunnel and the page in the browser.
    A gateway wallet that runs low is topped up, also when the sites already run (`sites.sh topup`; nothing is stopped).
+
+The last line says how far the VM clock is from the Mac clock (measured, to about 1 s).
+
+#### A new chain: `start --new`
+
+`./experiments/demo/dashboard.sh start --new` (or only `--new`) builds a new chain **even if the running one is alive**, and then goes on like `start`.
+Use it when the VM clock is behind: the clock falls behind while the Mac sleeps, and only a new chain sets it again.
+
+**Before the presentation: run it at least 30 minutes ahead, and rehearse it a few days early.** Records become "final" only about 5 minutes
+after they were written, and the rehearsal leaves time to fix a problem. After it, do not let the Mac sleep (`start` keeps it awake until `stop`).
+
+* **What is erased:** the old test records (the whole old chain), its keys (administrator and gateway wallets) and its registry. Readings
+  that still wait to be sent are deleted too. The VM clock is set from the Mac clock.
+* **First it checks, then it asks.** Checked: the VM answers; free disk on the Mac and on the VM (6 GB each); `python3` on the Mac; on the VM
+  docker, `docker compose`, seed-emulator, Aiken, Kupo, `sudo` without a password (clock, firewall rule) and that no earlier build still
+  runs; the page port on the Mac is free or held by our own tunnel (`fresh.sh --check` does all but the last one). Then you type `yes`
+  (`--yes` skips the question). If a check fails, or you do not type `yes`, no site is stopped and nothing is erased (the code on the VM
+  has been updated by then, as in every `start`).
+* **If it stops half way,** the `STOP:` line says what to run. Both `start --new` and `start` recover: `start` asks to build a new chain
+  when the half-built one cannot be used, and finishes it (`fresh.sh --from 8`, nothing erased) when it runs and has its registry but the
+  last steps did not pass. `fresh.sh` keeps the note `~/fresh-unfinished` on the VM until its last step has passed.
 
 **New code while the sites run:** `start` copies it but leaves running, healthy sites alone, so the old programs go on (only the page file is new).
 Run `./experiments/demo/dashboard.sh stop` and then `start` (or `sites.sh stop` and `sites.sh start`). No batch is left behind: see step 2 below.
@@ -112,8 +135,9 @@ After `stop` the chain and the VM keep running, but **the chain dies if the Mac 
 The VM file is expected at `~/Virtual Machines.localized/fourth.vmwarevm/fourth.vmx` (another one: `VMX=/path/to/file.vmx ./experiments/demo/dashboard.sh`).
 
 Tested on 26 November 2026 against `seedvm` on a chain that was already running: `start` (also a second time, and again after
-`stop`), `status` and `stop` worked, and the page showed 4 sites and 26 live sensors. Not tested on the real VM: starting a
-switched-off VM and building a new chain through this command (only tried with stand-ins).
+`stop`), `status` and `stop` worked, and the page showed 4 sites and 26 live sensors. **Not tested on the real VM:** starting a
+switched-off VM, building a new chain through this command (with or without `--new`), finishing a half-built chain and the
+clock line (only tried with stand-ins; `./experiments/demo/test_dashboard.sh` repeats that for the new chain).
 
 ### What it shows
 
@@ -154,7 +178,7 @@ Tested on 20 November 2026 on the VM in local mode (setup, start, status, stop, 
 
 Logs are in `/tmp/sites-logs/<server|gwC..gwF|sensorsC..sensorsF>.log`, the outboxes in `/tmp/sites-run-<time>/` (on the chain host).
 Each sensor group also keeps its waiting readings in `/tmp/sites-logs/queue-<C..F>.jsonl`. The file has the same name in every run, so readings that waited while a gateway was away are delivered after a restart.
-After `fresh.sh` (a new chain) delete these files (`rm -f /tmp/sites-logs/queue-*.jsonl`) so that no old readings are sent to the new chain.
+`fresh.sh` (a new chain) deletes these files, so that no old readings are sent to the new chain. After a new chain made by hand (`run.sh`) delete them yourself (`rm -f /tmp/sites-logs/queue-*`).
 Everything in `/tmp` is lost when the VM restarts, waiting batches included.
 If a site does not show up: `tail -20 /tmp/sites-logs/gwC.log` (and the same for D, E, F). A leader demo that is still running blocks `start` (`./experiments/demo/demo.sh --step 6` stops it).
 
@@ -365,8 +389,10 @@ Stay calm: nothing here can damage the chain. The quick answers:
 
 ## Fresh chain: `fresh.sh`
 
-`./experiments/demo/fresh.sh --dry-run` prints every command and changes nothing. `./experiments/demo/fresh.sh` asks you to type "yes"; `--yes` does not ask.
-It **destroys the running chain** and does: new chain with protocol version 9 (`run.sh`), waits for blocks, Kupo wipe + start, copies the contract project and scripts,
+`./experiments/demo/fresh.sh --dry-run` prints every command and changes nothing. `./experiments/demo/fresh.sh --check` only looks whether a new chain
+can be built (step 0) and changes nothing. `./experiments/demo/fresh.sh` asks you to type "yes"; `--yes` does not ask.
+While it builds, a note `~/fresh-unfinished` lies on the chain machine until the last step has passed (`dashboard.sh start` then finishes the build).
+It **destroys the running chain** (and the waiting readings of `sites.sh`) and does: new chain with protocol version 9 (`run.sh`), waits for blocks, Kupo wipe + start, copies the contract project and scripts,
 administrator + gateway keys and funding (`p0-admin.sh`), Aiken build and parameters (`p0-aiken.sh`), the one-shot registry mint with A enrolled
 (`p0-registry.sh`), funds the wallets of A and B (`p1-fund.sh`), writes the new wallet addresses into `experiments/pipeline/gateways.json`, then runs the preflight.
 It was run for real, end to end, on 13 November 2026 (every step OK, preflight all PASS, the demo passed on the new chain).

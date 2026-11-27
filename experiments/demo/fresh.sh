@@ -16,6 +16,8 @@
 #   PROGRESS_EVERY=20   seconds between two progress lines while a long step runs (steps 1 and 2)
 #
 #   ./fresh.sh --dry-run     print what would be done, change nothing (safe)
+#   ./fresh.sh --check       only the checks of step 0, then stop; changes nothing (dashboard.sh runs it before it
+#                            stops anything)
 #   ./fresh.sh               DESTROYS the running chain (new genesis, new keys, new registry); asks you to type "yes"
 #   ./fresh.sh --yes         same without asking
 #   ./fresh.sh --from N      RESUME at step N (2 to 10) after a failure, on the chain that is already running: the chain
@@ -42,6 +44,11 @@
 #   Run for real on 20 November 2026 (Ubuntu 20.04 arm64 VM, local mode): --yes (every step OK, preflight all PASS) and
 #   --from 4 --yes on the running chain (steps 5, 7 and 8 found their earlier work and sent nothing). Not run in Mac -> VM mode.
 #
+# While a new chain is being built there is a note on the chain host (~/fresh-unfinished, from step 0b until step 10
+# has passed): dashboard.sh then finishes the build (--from 8) before it uses such a chain. Step 0b also deletes the
+# readings that the sensors of sites.sh still wait to send (/tmp/sites-logs/queue-*): they belong to the old chain.
+# 27 November 2026: --check, the new checks of step 0, the note and that deletion were only run with stand-ins for ssh
+# and rsync (the new check commands were also typed by hand on seedvm, where they passed).
 # Mac -> seedvm mode TESTED END TO END on 13 November 2026 (run for real with --yes: every step OK, preflight all PASS).
 # Local mode was run for real on 19 November 2026 on an Ubuntu 20.04 arm64 VM as a new user (every step OK, preflight
 # all PASS; not run on amd64); the steps are the same, only vm() runs the commands locally.
@@ -60,12 +67,13 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/experiments/demo
 . "$ROOT/scripts/config.sh"     # REPO, P0_DIR (lab settings)
 
-DRY=0; YES=0
+DRY=0; YES=0; CHECK=0
 START=1                             # the first step to run (--from N); 1 = everything, a new chain
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1;;
     --yes) YES=1;;
+    --check) CHECK=1;;
     --from)
       [ $# -ge 2 ] || { echo "--from needs a step number (2 to 10, try --help)"; exit 1; }
       shift; START=$1;;
@@ -129,8 +137,8 @@ die() {
     [2-9]|10)
       say "      Fix the problem, then resume at this step (the chain stays as it is; same environment settings):"
       say "      resume with: $0 --from $CUR_STEP --yes";;
-    1)
-      say "      Step 1 builds the chain: fix the problem and run the whole script again: $0 --yes";;
+    0b|1)
+      say "      Steps 0b and 1 make the new chain: fix the problem and run the whole script again: $0 --yes";;
   esac
   exit 1
 }
@@ -202,13 +210,17 @@ if [ $DRY = 1 ]; then
       "Python of ~/seed-venv if it exists); the CPU type (uname -m)"
   say "  WOULD check: Aiken ~/tools/aiken-1.1.24/aiken-<aarch64|x86_64>-unknown-linux-musl/aiken (or \$AIKEN)" \
       "and ~/tools/kupo-2.12.0/bin/kupo (or \$KUPO_BIN) exist"
+  say "  WOULD check: docker compose works; no other run.sh is running$([ $LOCAL = 0 ] &&
+      echo '; python3 on the Mac; sudo without a password for date and iptables')"
 else
   if [ $LOCAL = 1 ]; then
     local_repo_ok "$ROOT" || die "the repository must be in ~/$REPO, but this one is in $ROOT
         hint: git clone https://github.com/vaizan4ikys/cardano-seed-testnet ~/$REPO   or   ln -s $ROOT ~/$REPO"
   else
     vm true || die "cannot ssh to $CHAIN_HOST"
-    push "$ROOT/scripts/tools.sh" $REPO/scripts/tools.sh       # tools.sh must be on the VM before it is used
+    command -v python3 > /dev/null || die "python3 is missing on this Mac (steps 2 and 9 need it)"
+    # tools.sh must be on the VM before it is used (--check changes nothing: it uses the copy that is there)
+    [ $CHECK = 1 ] || push "$ROOT/scripts/tools.sh" $REPO/scripts/tools.sh
   fi
   vm_free_gb=$(vm "df -BG --output=avail / | tail -1 | tr -dc 0-9")
   say "  free disk on $HLBL: ${vm_free_gb} GB"
@@ -224,11 +236,28 @@ else
   vm "cd ~/$REPO && . scripts/tools.sh && test -x \"\$AIKEN\" && test -f \"\$KUPO_BIN\"" \
     || die "aiken or kupo binary missing on $HLBL
         hint: run ~/$REPO/install.sh on $HLBL (or set AIKEN / KUPO_BIN)"
+  vm "docker compose version > /dev/null 2>&1" || die "'docker compose' does not work on $HLBL (run.sh needs it)"
+  # an interrupted run of this script leaves run.sh working on the chain host: a second one would destroy its work
+  if vm "pgrep -f '^[^ ]*bash [^ ]*/run[.]sh\$' > /dev/null"; then
+    die "run.sh is still running on $HLBL (an earlier build?): wait until it ends (see ~/fresh-run.log there)"
+  fi
+  if [ $LOCAL = 0 ] && [ $START = 1 ]; then
+    # both are needed only after the old chain is stopped, so a missing right must show now
+    vm "sudo -n date -u > /dev/null" \
+      || die "sudo on $CHAIN_HOST asks for a password, so its clock cannot be set (allow sudo without a password)"
+    vm "sudo -n iptables -t nat -S > /dev/null" \
+      || die "'sudo iptables' on $CHAIN_HOST asks for a password (run.sh needs it: the chain is started with EXPOSE=1)"
+  fi
 fi
 if [ $DRY = 0 ] && [ $START -ge 3 ]; then
   # a resume needs the running chain: steps 3 and later work with pool 1's container
   [ -n "$(find_container)" ] || die "pool 1's container is not running on $HLBL, so there is no chain to resume on:
         run the whole script (without --from) to build a new chain"
+fi
+if [ $CHECK = 1 ]; then
+  say
+  say "checks finished$([ $DRY = 1 ] && echo ' (dry run: nothing was looked at)'): nothing was changed."
+  exit 0
 fi
 if [ $DRY = 0 ] && [ $YES = 0 ] && [ $START = 1 ]; then
   say
@@ -251,7 +280,11 @@ else
   # The clock is set only now, with no chain running: a clock jump under a running chain would break it.
   # In Mac mode this is a one-time manual set, NOT internet NTP (seedvm stays the chrony time source for the other
   # VMs; they follow it).
+  act "$HLBL: note that a new chain is being built ($UNFINISHED_MARK)" vm "touch $UNFINISHED_MARK" \
+    || die "could not write $UNFINISHED_MARK on $HLBL"
   act "$HLBL: ./stop.sh" vm "cd ~/$REPO && ./stop.sh > /dev/null 2>&1; true"
+  act "$HLBL: delete the readings that still wait for the old chain (/tmp/sites-logs/queue-*)" \
+    vm "rm -f /tmp/sites-logs/queue-*" || die "could not delete the waiting readings of the old chain on $HLBL"
   if [ $LOCAL = 1 ]; then
     if [ $DRY = 1 ]; then
       say "  WOULD: timedatectl show -p NTPSynchronized --value (a warning, not a stop, when it is not yes)"
@@ -415,6 +448,8 @@ if [ $START -le 10 ]; then
   step "10. preflight of the demo (demo.sh --step 0)"
   act "demo.sh --step 0 --yes" "$HERE/demo.sh" --step 0 --yes || die "preflight failed: see the FAIL lines"
 fi
+act "$HLBL: the build is complete, remove the note $UNFINISHED_MARK" vm "rm -f $UNFINISHED_MARK" \
+  || die "could not remove $UNFINISHED_MARK on $HLBL"
 
 say
 if [ $DRY = 1 ]; then
