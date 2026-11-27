@@ -18,6 +18,7 @@
     /* Sensors view: the colours of the up to 6 selected sensors (dataviz skill, slots 1 to 6 in this order, checked
        with its validator on the panel colour in light and dark mode) */
     --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17;
+    --logo-plate: transparent;      /* behind the company logo, whose wording is black */
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -28,6 +29,7 @@
       --energy: #c98500; --energy-tint: #2b2512;
       --water: #3987e5; --other: #7d8898; --other-tint: #222a34;
       --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
+      --logo-plate: #eef1f5;
     }
   }
   * { box-sizing: border-box; }
@@ -36,11 +38,12 @@
   body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; height: 100dvh;
          overflow: hidden; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   .layout { flex: 1; min-height: 0; padding: 14px 16px; display: grid; grid-template-columns: clamp(230px, 15vw, 280px) minmax(0, 1fr); gap: 16px; }
-  /* ---- left column: name, the four big view buttons (about half of the height), chain status */
+  /* ---- left column: company logo, the four big view buttons (about half of the height), chain status */
   .side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
-  .brand { padding: 2px 6px; }
-  .brand b { display: block; font-size: 22px; font-weight: 700; letter-spacing: .01em; }
-  .brand span { font-size: 12.5px; color: var(--muted); }
+  /* logo.png is 315 x 111 pixels: shown at most half as wide, so it is sharp on a retina screen */
+  .brand { flex: none; align-self: flex-start; max-width: 100%; padding: 6px 10px; border-radius: 10px; background: var(--logo-plate); }
+  .brand img { display: block; width: 156px; max-width: 100%; height: auto; }
+  @media (max-height: 620px) and (min-width: 1001px) { .brand img { width: 134px; } }     /* very low window: more room below */
   nav { flex: 0 0 52%; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
   nav button { flex: 1; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr auto auto 1fr; column-gap: 14px;
                align-items: center; font: inherit; text-align: left; padding: 8px 16px; border-radius: 12px; background: var(--panel);
@@ -249,7 +252,6 @@
     body { height: auto; overflow: visible; }
     .layout { display: block; padding: 12px 14px 32px; }
     .side { flex-direction: column; margin-bottom: 14px; gap: 10px; }
-    .brand { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
     nav { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     nav button { padding: 10px 12px; grid-template-rows: auto auto; }
     nav button svg { grid-row: 1 / span 2; }
@@ -322,11 +324,18 @@
   #tab-sensors[data-mode="all"] #s-ranges { display: none; }
   .gh { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; margin: 6px 0 8px; }
   .gh b { font-size: 15px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  /* the cards of all gateways share the same column edges: 6, 3, 2 or 1 columns, by the width of #groups (never 4, 5
+     or 7, so a group of 6 sensors never leaves one card alone) */
+  #groups { container-type: inline-size; }
+  .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 14px; }
+  @container (min-width: 440px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (min-width: 660px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @container (min-width: 950px) { .cards { grid-template-columns: repeat(6, minmax(0, 1fr)); } }     /* cards from 150 px */
   .card { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px 8px; cursor: pointer; background: var(--panel); }
   .card:hover { border-color: var(--accent); }
   .card.dim .val { opacity: .45; }
-  .card .row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .card .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 6px; }     /* a narrow
+     card puts the badge under the name */
   .card .name { font-size: 12.5px; color: var(--muted); }
   .card .val { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; }
   .card .val small { font-size: 13px; font-weight: 500; color: var(--muted); }
@@ -449,7 +458,7 @@
 
 <div class="layout">
 <aside class="side">
-  <div class="brand"><b>CyberTel</b><span>sensor data on a private blockchain</span></div>
+  <div class="brand"><img src="logo.png" alt="CyberTel Group" width="315" height="111"></div>
   <nav aria-label="Views">
     <button data-tab="overview" class="on">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>

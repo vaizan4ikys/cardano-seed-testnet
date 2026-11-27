@@ -4,7 +4,8 @@
   reader thread   asks Kupo for new batches every --poll seconds (reader.py)
   tip thread      asks the node for its tip every --tip-interval seconds (docker exec cardano-cli)
   wallet thread   asks Kupo for the money of the gateway wallets of --gateways-file (every 15 s)
-  HTTP server     GET /  the page, GET /api/state  the data as JSON, GET /health  a short status,
+  HTTP server     GET /  the page, GET /logo.png  the company logo on it,
+                  GET /api/state  the data as JSON, GET /health  a short status,
                   GET /api/history?range=300|1800|all&sensor=ID|KIND (sensor= 1 to 6 times)  graphs and statistics
                   of sensors (sensor_stats.py),
                   GET /api/check?txid=...  one record twice, both read now: the gateway's copy on this machine and
@@ -13,11 +14,11 @@
                   POST /api/control  a button of the page: stop or resume the sensors of a site, disconnect it from
                   the blockchain or reconnect it (control.py; only with --control-dir)
 
-Runs on the chain VM (seedvm). Reads: page.html, gateways.json or sites.json (gateway id -> wallet address, and for a
-site its name, region and sector; --gateways-file), Kupo over HTTP, the node
-tip through `docker exec`, and for /api/check the batch files in the folders of --copy-dir. With --control-dir it
-also reads the outboxes of --site-outbox (how many readings wait at a gateway) and writes one thing: the flag files
-of the buttons in the control folder. Without it, it writes nothing.
+Runs on the chain VM (seedvm). Reads: page.html, logo.png, gateways.json or sites.json (gateway id -> wallet address,
+and for a site its name, region and sector; --gateways-file), Kupo over HTTP, the node tip through `docker exec`,
+and for /api/check the batch files in the folders of --copy-dir. With --control-dir it also reads the outboxes of
+--site-outbox (how many readings wait at a gateway) and writes one thing: the flag files of the buttons in the control
+folder. Without it, it writes nothing.
 Environment: KUPO_URL = default of --kupo.
 
   python3 server.py                          # on seedvm: Kupo at http://10.150.0.71:1442, page on 127.0.0.1:8080
@@ -44,7 +45,8 @@ import reader
 import record_check
 import sensor_stats
 
-HERE = os.path.dirname(os.path.abspath(__file__))     # page.html and gateways.json are looked up here
+HERE = os.path.dirname(os.path.abspath(__file__))     # page.html, logo.png and gateways.json are looked up here
+LOGO_PATH = os.path.join(HERE, "logo.png")             # the picture of GET /logo.png, the only picture served
 DEFAULT_KUPO = "http://10.150.0.71:1442"               # Kupo inside pool 1's container (lab address)
 DEFAULT_PORT = 8080
 REGISTRY_POLL_S = 3.0                                  # seconds between reads of the gateway registry
@@ -153,9 +155,10 @@ def control_answer(controls: control.Controls, body: bytes) -> Dict[str, Any]:
 
 def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = None, copy_dirs: Sequence[str] = (),
                  controls: control.Controls | None = None) -> Type[BaseHTTPRequestHandler]:
-    """HTTP handler class serving GET / (page), /api/state (JSON for the page), /api/history (graphs and statistics),
-    /api/check (one record: copy and chain), /health (short status), POST /api/demo (the step of the live demo; a
-    new, empty DemoStatus when none is given) and POST /api/control (the buttons; "not found" when controls is None).
+    """HTTP handler class serving GET / (page), /logo.png (the logo on it), /api/state (JSON for the page),
+    /api/history (graphs and statistics), /api/check (one record: copy and chain), /health (short status),
+    POST /api/demo (the step of the live demo; a new, empty DemoStatus when none is given) and POST /api/control (the
+    buttons; "not found" when controls is None).
     copy_dirs = folders (wildcards allowed) with the gateways' batch files."""
     demo = demo or DemoStatus()
     class Handler(BaseHTTPRequestHandler):
@@ -172,6 +175,16 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
         def _send_json(self, answer):
             self._send(200, json.dumps(answer).encode(), "application/json")
 
+        def _send_file(self, path, ctype):
+            """Send one of the page's own files, read again at every request."""
+            try:
+                with open(path, "rb") as f:
+                    body = f.read()
+            except OSError:
+                self._send(500, ("%s not found" % os.path.basename(path)).encode(), "text/plain")
+                return
+            self._send(200, body, ctype)
+
         def _send_answer(self, make):
             """Send as JSON what make(parsed query) returns; a ValueError means the query was bad."""
             try:
@@ -184,11 +197,9 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
         def do_GET(self):
             path = self.path.split("?")[0]
             if path in ("/", "/index.html"):
-                try:
-                    with open(page_path, "rb") as f:
-                        self._send(200, f.read(), "text/html; charset=utf-8")
-                except OSError:
-                    self._send(500, b"page.html not found", "text/plain")
+                self._send_file(page_path, "text/html; charset=utf-8")
+            elif path == "/logo.png":
+                self._send_file(LOGO_PATH, "image/png")
             elif path == "/api/state":
                 self._send_json(state_answer(rd, demo, controls))
             elif path == "/api/history":

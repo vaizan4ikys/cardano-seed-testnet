@@ -98,6 +98,34 @@ class DemoStatusTest(unittest.TestCase):
         self.assertEqual(len(status["detail"]), 300)
 
 
+class LogoTest(unittest.TestCase):
+    """GET /logo.png: the company logo of the page, and no other file."""
+
+    def test_the_logo_is_served_as_it_is(self):
+        with open(server.LOGO_PATH, "rb") as f:
+            wanted = f.read()
+        with serving(None) as url:
+            with urllib.request.urlopen(url + "/logo.png?v=1", timeout=5) as r:
+                self.assertEqual(r.headers["Content-Type"], "image/png")
+                self.assertEqual(r.read(), wanted)
+        self.assertTrue(wanted.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_the_page_shows_it_sharp(self):
+        with open(PAGE, encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn('<img src="logo.png" alt="CyberTel Group"', page)
+        with open(server.LOGO_PATH, "rb") as f:
+            width = int.from_bytes(f.read(24)[16:20], "big")          # from the PNG header
+        shown = int(re.search(r"\.brand img \{[^}]*\bwidth: (\d+)px", page).group(1))
+        self.assertGreaterEqual(width, 2 * shown)                     # two file pixels per screen pixel (retina)
+
+    def test_no_other_file_is_served(self):
+        with serving(None) as url:
+            for path in ("/server.py", "/sites.json", "/gateways.json", "/page.html", "/logo.png/../server.py",
+                         "/../logo.png", "/LOGO.PNG"):
+                self.assertEqual(status_of(url + path), 404, path)
+
+
 class StateEndpointTest(unittest.TestCase):
     """GET /api/state through the real HTTP handler: the old fields stay, the new ones are added."""
 

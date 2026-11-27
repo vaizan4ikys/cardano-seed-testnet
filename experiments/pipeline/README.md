@@ -288,7 +288,8 @@ Tests: `python3 -m unittest -v` in this folder (`test_confirm.py` covers the fol
 
 ## The web page
 
-`server.py` serves `page.html` and the data as JSON. It keeps everything in memory and rebuilds it from Kupo at start (no database of its own).
+`server.py` serves `page.html`, the company logo on it (`logo.png`, at `GET /logo.png`) and the data as JSON.
+It keeps everything in memory and rebuilds it from Kupo at start (no database of its own).
 A reader thread asks Kupo for new batches about every 2 s; a second thread asks the node for its tip every 2 s; a third reads the registry every 3 s;
 a fourth reads the coins of the listed gateway wallets every 15 s.
 
