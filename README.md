@@ -9,6 +9,8 @@ Using Blockchain Technology*: Cardano replaces Ethereum as the ledger.
 
 ## Start here
 
+* **Before you change the code or rely on it, read [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md).** Among other things, the web
+  page does not yet verify who sent the data.
 * **Install and run the demo on your own Ubuntu virtual machine** (on a Windows PC or a Mac): [`docs/INSTALL.md`](docs/INSTALL.md).
   Step by step, from "nothing installed" to the demo in your browser.
 * **Run and present the demo** (sensors, gateway, smart contract, chain, web page): [`experiments/demo/README.md`](experiments/demo/README.md).
