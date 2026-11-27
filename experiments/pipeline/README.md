@@ -274,10 +274,15 @@ The page has a header and three big view buttons, **Sensors**, **Trust** and **D
 
 * **Header:** *Sensors live* (sensors that are not silent, out of all seen), *Readings stored permanently* (readings in batches that are final), *Approved gateways*
   (named gateways that are on the registry list, out of the named gateways), and the connection to the chain with the tip block.
-* **Sensors (button):** on the left every sensor with its latest value, grouped by site; click up to 6 of them. On the right one graph for each unit
-  (never two scales in one graph) on a shared time axis, with the normal range of the simulator (`sensor.RANGES`) and the values under the mouse; ranges 5 min, 30 min
-  and all; a table with average, minimum, maximum, change, time outside the normal range, time with data, missing readings, soil time below 20 % and energy in kWh.
-  The selection is kept in the address (`#s=VIN_001|soil_moisture,...&r=300`). A sensor has a badge only when it is **Silent** or **Out of range**.
+* **Sensors (button):** a switch on top chooses between two views.
+  * **All sensors** (shown first): one card per sensor and kind, grouped by gateway, with the latest value and a small curve. A card has a badge only when the sensor
+    is **Silent** or **Out of range**. Click a card to open that sensor in Compare.
+  * **Compare:** on the left every sensor with its latest value, grouped by site; click up to 6 of them. On the right one graph for each unit
+    (never two scales in one graph) on a shared time axis, with the normal range of the simulator (`sensor.RANGES`) and the values under the mouse; ranges 5 min,
+    30 min and all; a table with average, minimum, maximum, change, time outside the normal range, time with data, missing readings, soil time below 20 % and energy
+    in kWh.
+  * The view and the selection are kept in the address (`#m=all`, `#m=compare&s=VIN_001|soil_moisture,...&r=300`); older addresses (`#s=...&r=...`,
+    `#VIN_001|soil_moisture`) open Compare.
 * **Trust (button):** *Who may send data?* is a table of the gateways with Approved / Not approved, batches and readings stored, time of the last data.
   *Is the stored data safe?* says how many records are final and how many are waiting (in a block, fewer than `--final-depth` blocks on top; with the time that takes,
   measured from the node tip), and rolled back ones when there are any. **Check** next to a record compares the copy the gateway kept with the record on the chain

@@ -195,11 +195,14 @@ In the leader demo the sites are called GW01 and GW02. The gateways on the regis
 
 **View Sensors** (for everyone)
 
-* On the left every sensor with its latest value, grouped by site (in the leader demo by gateway), with "N of M live" for each group. A sensor has a badge only
-  when something is wrong: **Silent** (no new reading for more than `DEMO_SILENT` seconds) or **Out of range**. Approved / Not approved is shown in the view Trust.
-* **Click sensors** (up to 6) to see them on the right: one graph for each unit with the normal range, the values under the mouse, ranges **5 min**, **30 min**, **All**.
-  Some sensors are selected at the start. The selection stays after a reload (it is in the address).
-* Below the graphs a table: average, minimum, maximum, change, time outside the normal range, missing readings, soil time below 20 %, energy in kWh.
+A switch on top chooses between two views.
+
+* **All sensors** (shown first): cards grouped by gateway, with "N of M sensors live". Each card is one sensor: the latest value and a small curve. A card has a
+  badge only when something is wrong: **Silent** (no new reading for more than `DEMO_SILENT` seconds) or **Out of range**. **Click a card** to open it in Compare.
+  Approved / Not approved is shown in the view Trust.
+* **Compare**: pick up to 6 sensors in the list on the left. One graph for each unit with the normal range, the values under the mouse, ranges **5 min**, **30 min**,
+  **All**; below the graphs a table: average, minimum, maximum, change, time outside the normal range, missing readings, soil time below 20 %, energy in kWh.
+* The view and the selection stay after a reload (they are in the address).
 * Every value in this view was read back from the blockchain, not from the sensor.
 
 **View Trust** (for the questions "can I believe this?")
@@ -237,7 +240,7 @@ A short intro before you start (the first seconds are the start state being put 
 | 5 GW01 is approved again (~20 s) | GW01 **Approved**, header "2 of 2"; its next batches go through and its sensors wake up (**Live**) | "One transaction and GW01 is back; its sensors are live again. The administrator controls who may write, while the system runs." |
 
 Between the steps there is a 3 s hold (`DEMO_HOLD`). At the end the terminal prints `the live part took N s`; the page shows "Live demo finished" and everything keeps running.
-Use the time for questions: click sensors in the view Sensors (graphs and averages), show the view Trust, or look at Details.
+Use the time for questions: click a sensor card in the view Sensors (it opens in Compare with its graph and average), show the view Trust, or look at Details.
 (**Check** in Trust compares the gateway's copy with the chain; it needs the copy folders that only `sites.sh` gives the server.)
 "Readings stored permanently" grows only when batches turn final (60 blocks, about 5 minutes) - that is why `--prepare` runs early.
 

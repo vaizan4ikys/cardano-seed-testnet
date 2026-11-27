@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -453,6 +454,75 @@ console.log(JSON.stringify({
   button: run(edited),
   original: chain.readings.map(function (r) { return r.value; })}));
 """
+
+
+ADDRESS_START = "// ---- address"
+ADDRESS_END = "// ---- end of address"
+ADDRESS_CONSTANTS = ("MODES", "RANGES", "MAX_PICKS", "SENSOR_KEY")     # constants of the page that the block uses
+ADDRESS_CASES = """
+var out = {};
+["", "#AGRI_001%7Ctemperature", "#AGRI_001|temperature", "#r=300", "#s=A%7Cpower,,B%7Cvoltage&r=all", "#m=all",
+ "#m=all&s=A%7Cpower&r=300", "#m=compare", "#m=other", "#nonsense", "#s=&r=7"].forEach(function (h) { out[h] = readHash(h); });
+var picks = ["A|power", null, "B|voltage"];
+out.written = writeHash(picks, "300", "all");
+out.again = readHash(out.written);
+out.nothingChosen = writeHash(null, "1800", "compare");
+console.log(JSON.stringify(out));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class PageAddressTest(unittest.TestCase):
+    """The view (All sensors / Compare) and the selection in the address: the functions of page.html, run with node."""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(PAGE, encoding="utf-8") as f:
+            page = f.read()
+        constants = "".join(re.search(r"^  var %s = .*$" % name, page, re.M).group(0) + "\n"
+                            for name in ADDRESS_CONSTANTS)
+        block = page[page.index(ADDRESS_START):page.index(ADDRESS_END)]
+        done = subprocess.run([shutil.which("node"), "-e", constants + block + ADDRESS_CASES], capture_output=True,
+                              text=True, timeout=30, encoding="utf-8")
+        if done.returncode != 0:
+            raise AssertionError(done.stderr)
+        cls.got = json.loads(done.stdout)
+
+    def read(self, address):
+        r = self.got[address]
+        return r["mode"], r["picks"], r["range"]
+
+    def test_no_address(self):
+        self.assertEqual(self.read(""), (None, None, None))             # the page then shows All sensors
+        self.assertEqual(self.read("#nonsense"), (None, None, None))
+        self.assertEqual(self.read("#m=other"), (None, None, None))
+
+    def test_old_links_open_compare(self):
+        for old in ("#AGRI_001%7Ctemperature", "#AGRI_001|temperature"):
+            self.assertEqual(self.read(old), ("compare", ["AGRI_001|temperature"], None))
+        self.assertEqual(self.read("#r=300"), ("compare", None, "300"))
+        self.assertEqual(self.read("#s=A%7Cpower,,B%7Cvoltage&r=all"), ("compare", ["A|power", None, "B|voltage"], "all"))
+        self.assertEqual(self.read("#s=&r=7"), (None, None, None))
+
+    def test_the_view_is_kept(self):
+        self.assertEqual(self.read("#m=all"), ("all", None, None))
+        self.assertEqual(self.read("#m=all&s=A%7Cpower&r=300"), ("all", ["A|power"], "300"))
+        self.assertEqual(self.read("#m=compare"), ("compare", None, None))
+
+    def test_written_and_read_again(self):
+        self.assertEqual(self.got["written"], "#m=all&s=A%7Cpower,,B%7Cvoltage&r=300")
+        self.assertEqual(self.read("again"), ("all", ["A|power", None, "B|voltage"], "300"))
+        self.assertEqual(self.got["nothingChosen"], "#m=compare&r=1800")
+
+
+class PageSensorsTest(unittest.TestCase):
+    def test_two_views_with_all_sensors_first(self):
+        with open(PAGE, encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn('data-mode="all">All sensors</button>', page)
+        self.assertIn('data-mode="compare">Compare</button>', page)
+        self.assertIn('var DEFAULT_MODE = "all";', page)
+        self.assertNotIn('id="chartbox"', page)          # the old single graph: a click on a card opens Compare
 
 
 class PageStatusTest(unittest.TestCase):

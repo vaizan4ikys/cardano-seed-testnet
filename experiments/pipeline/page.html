@@ -260,9 +260,28 @@
   .bar i { display: block; height: 100%; background: var(--accent); } .bar i.final { background: var(--ok); }
   .banner { display: none; background: var(--bad-bg); color: var(--bad); padding: 8px 20px; font-weight: 600; }
   .banner.show { display: block; } .banner.warn { background: var(--warn-bg); color: var(--warn); }
-  /* ---- Sensors view: the list on the left, graphs and statistics on the right; each side scrolls on its own */
-  #tab-sensors.on { display: grid; grid-template-columns: clamp(235px, 18vw, 320px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
-                    gap: 12px; flex: 1 1 0; min-height: 420px; }
+  /* ---- Sensors view: a switch on top; below it all sensors as cards, or the comparison */
+  #tab-sensors.on { display: flex; flex-direction: column; gap: 10px; }
+  #tab-sensors.on[data-mode="compare"] { flex: 1 1 0; min-height: 470px; }
+  #tab-sensors[data-mode="all"] #s-compare, #tab-sensors[data-mode="compare"] #s-all { display: none; }
+  .s-mode { align-self: flex-start; flex: none; }
+  .seg.s-mode button { font-size: 15px; padding: 7px 24px; }
+  .gh { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; margin: 6px 0 8px; }
+  .gh b { font-size: 15px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px 8px; cursor: pointer; background: var(--panel); }
+  .card:hover { border-color: var(--accent); }
+  .card.dim .val { opacity: .45; }
+  .card .row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .card .name { font-size: 12.5px; color: var(--muted); }
+  .card .val { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .card .val small { font-size: 13px; font-weight: 500; color: var(--muted); }
+  .card svg { width: 100%; height: 30px; display: block; margin-top: 2px; }
+  .card svg path { fill: none; stroke: var(--accent); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+  .card.dim svg path { stroke: var(--bar); }
+  /* the comparison: the list on the left, graphs and statistics on the right; each side scrolls on its own */
+  #s-compare { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(235px, 18vw, 320px) minmax(0, 1fr);
+               grid-template-rows: minmax(0, 1fr); gap: 12px; }
   .c1 { --c: var(--s1); } .c2 { --c: var(--s2); } .c3 { --c: var(--s3); } .c4 { --c: var(--s4); } .c5 { --c: var(--s5); } .c6 { --c: var(--s6); }
   .s-pick { display: flex; flex-direction: column; min-height: 0; }
   .s-pick-head { padding: 9px 12px 7px; border-bottom: 1px solid var(--line); }
@@ -356,7 +375,8 @@
     button.btn { padding: 1px 12px; }
   }
   @media (max-width: 1000px) {
-    #tab-sensors.on { display: block; min-height: 0; }
+    #tab-sensors.on[data-mode="compare"] { flex: none; min-height: 0; }
+    #s-compare { display: block; }
     .s-pick { max-height: 44vh; margin-bottom: 12px; }
     .s-main { overflow: visible; }
   }
@@ -425,7 +445,16 @@
       </div>
     </div>
   </div>
-  <div class="tab" id="tab-sensors">
+  <div class="tab" id="tab-sensors" data-mode="all">
+    <div class="seg s-mode" id="s-mode" role="group" aria-label="Sensors view">
+      <button type="button" data-mode="all">All sensors</button><button type="button" data-mode="compare">Compare</button>
+    </div>
+    <div id="s-all">
+      <p class="sub">Every value shown here was read back from the blockchain, not from the sensor. Click a sensor to see its graph in
+         Compare. "Silent" means no new reading arrived for <span id="sa-all">90</span> seconds.</p>
+      <div id="groups"></div>
+    </div>
+    <div id="s-compare">
     <div class="box s-pick">
       <div class="s-pick-head"><b>Sensors</b><span id="s-count" aria-live="polite">Click a sensor to add or remove its graph.</span></div>
       <div id="s-list"></div>
@@ -440,6 +469,7 @@
       </section>
       <p class="sub">Every value shown here was read back from the blockchain, not from the sensor. "Silent" means no new reading
          arrived for <span id="sa">90</span> seconds.</p>
+    </div>
     </div>
     <div id="s-tip" role="status"></div>
   </div>
@@ -522,6 +552,9 @@
   var BAND_MARGIN = 1;                // a scale with a normal band shows this many band widths on each side of the band
   var VOLTAGE_DECIMALS = 0, FREQUENCY_DECIMALS = 2;
   // Sensors view
+  var MODES = ["all", "compare"];     // all sensors as cards, or the comparison of a few of them
+  var DEFAULT_MODE = "all";
+  var SPARK_POINTS = 40;              // newest readings in the small curve of a card
   var MAX_PICKS = 6;                  // sensors that can be selected at the same time (one colour each)
   var RANGES = [{key: "300", label: "5 min"}, {key: "1800", label: "30 min"}, {key: "all", label: "All"}];
   var DEFAULT_RANGE = "1800";
@@ -560,30 +593,42 @@
   var CROSS_ICON = "<svg " + ICON_ATTR + "><path d=\"M10 1.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zm3.7 11-1.2 1.2L10 11.2l-2.5 2.5-1.2-1.2L8.8 10 6.3 7.5l1.2-1.2L10 8.8l2.5-2.5 1.2 1.2L11.2 10z\"/></svg>";
   var THERMOMETER_ICON = "<svg " + ICON_ATTR + "><path d=\"M8 3.5a2 2 0 1 1 4 0v7.2a4 4 0 1 1-4 0zM10 8v5.2a1.6 1.6 0 1 0 0 0z\" fill-rule=\"evenodd\"/></svg>";
 
-  // ------------------------------------------------------------------ what is selected (kept in the address)
-  // The address keeps the selection of the Sensors view: #s=VIN_001|soil_moisture,,SOL_001|power&r=300
-  // (an empty place keeps the colours of the others). An old address #AGRI_001|temperature selects that one sensor.
+  // ------------------------------------------------------------------ the Sensors view in the address
+  // ---- address: pure functions (test_server.py runs this block with node)
+  // The address keeps the view of the Sensors page and the selection of Compare:
+  // #m=compare&s=VIN_001|soil_moisture,,SOL_001|power&r=300 (an empty place keeps the colours of the others), or
+  // #m=all&... Without "m=", an address that names a selection or a range is one of Compare; so is the old
+  // #AGRI_001|temperature, which selects that one sensor.
   function decodeKey(text) {
     try { var key = decodeURIComponent(text); return SENSOR_KEY.test(key) ? key : null; } catch (e) { return null; }
   }
+  // what an address says: {picks, range, mode}, each null when it does not say
   function readHash(hash) {
-    var out = {picks: null, range: null}, text = hash.replace(/^#/, "");
+    var out = {picks: null, range: null, mode: null}, text = hash.replace(/^#/, "");
     text.split("&").forEach(function (part) {
-      var m = /^([sr])=(.*)$/.exec(part);
+      var m = /^([srm])=(.*)$/.exec(part);
       if (!m) return;
       if (m[1] === "s") out.picks = m[2].split(",").slice(0, MAX_PICKS).map(decodeKey);
+      else if (m[1] === "m") out.mode = MODES.indexOf(m[2]) >= 0 ? m[2] : null;
       else if (RANGES.some(function (r) { return r.key === m[2]; })) out.range = m[2];
     });
     if (!out.picks && !out.range && decodeKey(text)) out.picks = [decodeKey(text)];
     if (out.picks && !out.picks.some(Boolean)) out.picks = null;
+    if (!out.mode && (out.picks || out.range)) out.mode = "compare";
     return out;
   }
+  function writeHash(picks, range, mode) {
+    var places = (picks || []).map(function (k) { return k ? encodeURIComponent(k) : ""; }).join(",");
+    return "#m=" + mode + (picks ? "&s=" + places : "") + "&r=" + range;
+  }
+  // ---- end of address
   var fromAddress = readHash(location.hash);
-  var picks = fromAddress.picks;                    // null = nothing chosen yet: a default selection is shown
+  var mode = fromAddress.mode || DEFAULT_MODE;
+  var picks = fromAddress.picks;                    // null = nothing chosen yet: a default selection is compared
   var range = fromAddress.range || DEFAULT_RANGE;
   var last = null, failed = false, tab = DEFAULT_TAB;
   var demoTabKey = "";       // step and tab of the live demo that the page last switched to (switch only on a change)
-  if (picks || fromAddress.range) tab = "sensors";  // an address with a selection opens the Sensors view
+  if (fromAddress.mode) tab = "sensors";            // an address of the Sensors view opens it
   try { var q = /[?&]tab=(overview|sensors|trust|details)/.exec(location.search); if (q) tab = q[1]; } catch (e) {}
 
   function $(id) { return document.getElementById(id); }
@@ -671,11 +716,83 @@
   // ------------------------------------------------------------------ numbers of the other views
   // The silent limit and the final depth are named in the texts of the Sensors and Trust views.
   function renderTop(s) {
-    $("fd").textContent = s.final_depth; $("sa").textContent = s.silent_after;
+    $("fd").textContent = s.final_depth;
+    $("sa").textContent = $("sa-all").textContent = s.silent_after;
     renderChain(s);
   }
 
-  // ------------------------------------------------------------------ sensors tab: the list and the selection
+  // ------------------------------------------------------------------ sensors tab: all sensors as cards
+  function spark(points) {
+    var p = points.slice(-SPARK_POINTS), n = p.length;
+    if (n < 2) return "<svg viewBox=\"0 0 100 30\" preserveAspectRatio=\"none\"></svg>";
+    var lo = Infinity, hi = -Infinity;
+    p.forEach(function (q) { lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); });
+    var d = hi - lo || 1;
+    return "<svg viewBox=\"0 0 100 30\" preserveAspectRatio=\"none\"><path d=\"" + p.map(function (q, i) {
+      return (i ? "L" : "M") + (i / (n - 1) * 100).toFixed(1) + " " + (28 - (q[1] - lo) / d * 26).toFixed(1);
+    }).join(" ") + "\"/></svg>";
+  }
+  // the badge of a sensor: only when something is wrong
+  function sensorBadge(s, x) {
+    if (x.silent) return badge("b-warn", "Silent", "no new reading from the chain for more than " + s.silent_after + " s (server clock)");
+    if (x.out_of_range) return badge("b-bad", "Out of range", "outside " + (s.limits[x.kind] || []).join(" .. "));
+    return "";
+  }
+  function sensorCard(s, x) {
+    return "<div class=\"card" + (x.silent ? " dim" : "") + "\" data-key=\"" + esc(keyOf(x)) + "\">" +
+      "<div class=\"row\"><span class=\"name\">" + esc(x.sensor) + " · " + esc(kindName(x.kind)) + "</span>" + sensorBadge(s, x) + "</div>" +
+      "<div class=\"val\">" + esc(x.text) + " <small>" + esc(x.unit) + "</small></div>" + spark(x.points) +
+      "<div class=\"muted small\">" + (x.silent ? "last value " : "updated ") + dur(x.seen_age) + " ago</div></div>";
+  }
+  var cardPressed = false;      // while a mouse button is down on the cards they are not redrawn: no click is lost
+  function renderCards(s) {
+    if (cardPressed) return;
+    var gws = {}, order = [];
+    s.sensors.forEach(function (x) {
+      var g = x.gateway || "unknown";
+      if (!gws[g]) { gws[g] = []; order.push(g); }
+      gws[g].push(x);
+    });
+    order.sort();
+    var out = order.map(function (g) {
+      var list = gws[g], live = list.filter(function (x) { return !x.silent; }).length;
+      return "<div class=\"gh\"><b>Gateway " + esc(g) + "</b><span class=\"muted small\">" + live + " of " + list.length + " sensors live</span></div>" +
+        "<div class=\"cards\">" + list.map(function (x) { return sensorCard(s, x); }).join("") + "</div>";
+    });
+    $("groups").innerHTML = out.length ? out.join("") : "<div class=\"empty\">No sensor readings on the chain yet.</div>";
+  }
+
+  // ------------------------------------------------------------------ sensors tab: the switch between the two views
+  function renderMode() {
+    $("tab-sensors").setAttribute("data-mode", mode);
+    Array.prototype.forEach.call($("s-mode").querySelectorAll("button"), function (b) {
+      var on = b.getAttribute("data-mode") === mode;
+      b.className = on ? "on" : "";
+      b.setAttribute("aria-pressed", on);
+    });
+  }
+  function renderSensors(s) {
+    renderMode();
+    if (mode === "all") renderCards(s);
+    else renderCompare(s);
+  }
+  function setMode(next) {
+    hideReadout();
+    mode = next;
+    pickNote = "";
+    saveAddress();
+    render(last);
+    $("s-mode").scrollIntoView({block: "nearest"});     // after a click far down the page the new view starts at the top
+  }
+  // a click on a card: Compare with this sensor selected, and the sensor visible in the list
+  function openInCompare(key) {
+    picks = [key];
+    setMode("compare");
+    var row = listRows[key], list = $("s-list");
+    if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 3;
+  }
+
+  // ------------------------------------------------------------------ sensors tab, Compare: the list and the selection
   function keyOf(x) { return x.sensor + "|" + x.kind; }
   function byGateway(s) {
     var groups = {}, order = [];
@@ -708,9 +825,8 @@
     while (out.length < MAX_PICKS) out.push(null);
     return out;
   }
-  function saveSelection() {
-    var places = (picks || []).map(function (k) { return k ? encodeURIComponent(k) : ""; }).join(",");
-    try { history.replaceState(null, "", "#" + (picks ? "s=" + places + "&" : "") + "r=" + range); } catch (e) {}
+  function saveAddress() {
+    try { history.replaceState(null, "", writeHash(picks, range, mode)); } catch (e) {}
   }
   var pickNote = "";          // why the last click changed nothing
   function togglePick(key) {
@@ -720,7 +836,7 @@
     else if (at >= 0) next[at] = null;
     else if (free >= 0) next[free] = key;
     else pickNote = "At most " + MAX_PICKS + " sensors: remove one first.";
-    if (!pickNote) { picks = next; saveSelection(); }
+    if (!pickNote) { picks = next; saveAddress(); }
     render(last);
   }
   // The list is built again only when sensors or sites change; the values are updated in place, so a click is never
@@ -798,7 +914,7 @@
     req.onerror = req.ontimeout = function () { done(null); };
     req.send();
   }
-  function renderSensors(s) {
+  function renderCompare(s) {
     chosenNow = shownPicks(s);
     renderSensorList(s, chosenNow);
     renderRanges();
@@ -813,7 +929,7 @@
   }
   function colourClass(series) { return "c" + (chosenNow.indexOf(series.key) + 1); }
   function drawHistory() {
-    if (tab !== "sensors" || hovering) return;       // do not redraw under the mouse: the graphs hold while you look
+    if (tab !== "sensors" || mode !== "compare" || hovering) return;    // not under the mouse: the graphs hold while you look
     var series = shownSeries();
     var stale = !!hist && hist.query !== historyQuery(chosenNow);
     $("s-graphs").className = stale ? "stale" : "";
@@ -1556,6 +1672,17 @@
   document.querySelector("nav").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (b) showTab(b.getAttribute("data-tab"));
   });
+  $("s-mode").addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (b && last) setMode(b.getAttribute("data-mode"));
+  });
+  $("groups").addEventListener("click", function (e) {
+    var card = e.target.closest(".card");
+    cardPressed = false;
+    if (card && last) openInCompare(card.getAttribute("data-key"));
+  });
+  $("groups").addEventListener("mousedown", function () { cardPressed = true; });
+  document.addEventListener("mouseup", function () { setTimeout(function () { cardPressed = false; }, 0); });   // after the click
   $("s-list").addEventListener("click", function (e) {
     var row = e.target.closest(".pick-row");
     if (row && last) togglePick(row.getAttribute("data-key"));
@@ -1564,7 +1691,7 @@
     var b = e.target.closest("button");
     if (!b || !last) return;
     range = b.getAttribute("data-range");
-    saveSelection();
+    saveAddress();
     render(last);
   });
   $("s-graphs").addEventListener("mousemove", function (e) { pointerReadout(e.target, e.clientX, e.clientY); });
@@ -1579,10 +1706,10 @@
   $("s-graphs").addEventListener("focusout", hideReadout);
   document.querySelector(".s-main").addEventListener("scroll", hideReadout);
   window.addEventListener("resize", function () { hideReadout(); drawHistory(); });
-  window.addEventListener("hashchange", function () {      // somebody typed another selection into the address
+  window.addEventListener("hashchange", function () {      // somebody typed another address
     var typed = readHash(location.hash);
-    picks = typed.picks; range = typed.range || DEFAULT_RANGE;
-    if (picks || typed.range) showTab("sensors");
+    mode = typed.mode || DEFAULT_MODE; picks = typed.picks; range = typed.range || DEFAULT_RANGE;
+    if (typed.mode) showTab("sensors");
   });
   $("records-box").addEventListener("mouseenter", function () { holdRecords = true; });
   $("records-box").addEventListener("mouseleave", function () { holdRecords = false; if (last && tab === "trust") renderRecordList(last); });
@@ -1610,6 +1737,7 @@
     req.onerror = req.ontimeout = function () { failed = true; if (last) render(last); else { var b = $("banner"); b.className = "banner show"; b.textContent = "The server does not answer."; } next(); };
     req.send();
   }
+  renderMode();
   showTab(tab);
   renderCheck();
   tick();
