@@ -35,7 +35,8 @@ One gateway per site. "x0.5" and "x2" = the ADA price halves or doubles.
 | large | hour | 175,200 | 274.5 | 51,765 | 7,702 | **6,437** | 32 | 3,219 | 12,874 |
 | large | day | 21,900 | 255.5 | 16,202 | 2,411 | **2,015** | 10 | 1,007 | 4,030 |
 
-Readings a year: small 630,720, medium 2,733,120, large 21,024,000.
+Readings a year: small 630,720, medium 2,733,120, large 21,024,000. All fees grow and shrink in proportion to the
+ADA price.
 
 ### Other reading intervals (CHF a year)
 
@@ -75,7 +76,8 @@ read them either, it only checks who signed). Hourly, this saves only 14 to 22 %
 * **Top-ups leave coins behind.** Each top-up adds a coin (on 27 November, wallets C to F of the test chain held 4
   coins with receipts each). Each such coin needs its own 1.05 ADA, and one below 2 ADA no longer pays. Merging coins
   by hand gets back all but one minimum; the code does not do it.
-* The registry coin (the list of gateways) is tied up too: 1.22 ADA for 1 gateway, 3.69 ADA for 20.
+* The registry coin (the list of gateways) is tied up too: at least 1.22 ADA for 1 gateway, 3.69 ADA for 20 (this
+  minimum is in the table; today's code puts 5 ADA on that coin).
 * Collateral: one coin of 5 ADA per gateway, only pledged (the network asks 150 % of the fee: 0.34 to 1.33 ADA).
 * Optional reference script: 0.20 ADA fee once and 3.86 ADA tied up, recoverable.
 
@@ -102,6 +104,13 @@ coin with receipts 83, redeemer 51, mint 42, three input references (payment, co
 collateral return 38, required signer, script data hash and metadata hash 35 each, fee, total collateral and framing
 12.
 
+* The metadata is `[1, gateway id, batch number, start time, groups]`, one group per sensor with
+  `[time offset, value, sequence number]` per reading (`../pipeline/layout.py`).
+* The script (688 bytes) travels **inside every transaction**; no reference script is used. The only reference input
+  is the registry coin. The redeemer is the 32-byte batch hash. One receipt token is minted into the change coin.
+* The gateway always declares, and pays for, 130,000 memory and 45 M steps, more than the script needs with up to
+  11 gateways on the list.
+
 | readings (6 sensors) | metadata bytes | bytes per reading | transaction bytes | mainnet fee ADA | measured on the test chain |
 |---:|---:|---:|---:|---:|---|
 | 1 | 46 | 46 | 1,316 | 0.224 | 1,310 bytes |
@@ -113,8 +122,9 @@ collateral return 38, required signer, script data hash and metadata hash 35 eac
 | 1,251 | 15,104 | 12.1 | 16,374 | 0.887 | most the 16,384-byte limit allows |
 
 The computed sizes are a little larger than the measured ones because the estimate uses long numbers (time offsets,
-sequence numbers). Fixed part: about 1,270 bytes (614 with a reference script, about 245 without the contract). A
-reading costs about 12 bytes.
+sequence numbers). Fixed part: 1,260 to 1,266 bytes measured on the test chain, 1,270 used for mainnet (computed:
+larger fee numbers); about 614 with a reference script and 245 without the contract. A reading costs about 12 bytes
+in a full transaction (12.8 on average in the real batches, which also carry the batch and sensor headers).
 
 **Script execution units** grow with the registry list, not with the batch: about 5,458 memory and 1.57 M steps per
 gateway on the list (92,718 / 29.0 M at 5 gateways; 174,588 / 52.6 M at 20). The mainnet limit per transaction
@@ -129,7 +139,7 @@ fee 155,381 lovelace and 44 per byte; the script prices are the same.
 
 * Above **11 gateways** the fixed `EXU` (130,000 / 45 M) is too small. The large customer must raise it.
 * The registry coin gets **5 ADA** and pays each list change from it. With 20 gateways it needs 3.69 ADA as minimum
-  plus about 3.5 ADA for 19 changes: 5 ADA is not enough.
+  plus about 3.4 ADA for 19 changes: 5 ADA is not enough.
 * Top-up amounts are lab values (5,000 ADA per wallet).
 * A gateway waits for a block before the next batch, and a public block comes about every 20 s (epoch 670:
   7,638 blocks in 155,563 s, api.adastat.net).
@@ -140,7 +150,8 @@ fee 155,381 lovelace and 44 per byte; the script prices are the same.
 
 * One registry per customer, one gateway per site, 365 days, no resends, no failed transactions.
 * Metadata is built with the gateway's real layout, with 5-byte sequence numbers, 3-byte values, 7-character sensor
-  ids, a 10-character gateway id and a temperature / humidity / soil moisture mix. Other sensors change it by a few bytes per reading.
+  ids, a 10-character gateway id and a temperature / humidity / soil moisture mix. Other sensors change it by a few
+  bytes per reading.
 * Daily and hourly rows assume the gateway is set to fill transactions; hours or days of readings then wait on the
   gateway's disk, which is their only gateway copy.
 * **Script units were not measured on 27 November.** They are the node's measurements of 13 November (same script
@@ -152,6 +163,8 @@ fee 155,381 lovelace and 44 per byte; the script prices are the same.
   permission check refused it). No mainnet transaction was built or sent.
 * The reference script variant was never run by the gateway; its units are from the 13 November measurement.
 * The ADA price moves a lot and fee parameters can change by vote.
+* The script was not tried on a public network (neither mainnet nor a public test network).
+* `estimate.py` is written for Python 3.8; its syntax was checked for 3.8, the tests ran on 3.9 and 3.14.
 * Minimum ADA values are from `cardano-cli` (same 4,310 per byte as mainnet). The registry formula matches it at 1
   and 5 keys; other list sizes are computed.
 
