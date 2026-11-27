@@ -10,6 +10,7 @@ back through Kupo, and `page.html` shows it. The whole thing is started and show
 * [The gateway](#the-gateway-from-sent-to-final): how it keeps every batch until it is final; `check_batches.py` checks an
   outbox against the chain.
 * [The web page](#the-web-page) and its server.
+* [The failure buttons](#the-failure-buttons-controlpy): stop a site's sensors, or disconnect a site from the chain. Code: `control.py`.
 
 ## Cardano metadata rules that shape the layout
 
@@ -174,6 +175,34 @@ Where a reading could get lost between the sensor and the chain, and what preven
   for 3 minutes again (one batch failed 12 times, then went through). The sensors: 7,816 readings confirmed, 0 not
   confirmed; `check_batches.py`: 79 batches final, 7,816 readings, 0 lost, 0 twice, no sequence number missing.
 
+## The failure buttons (`control.py`)
+
+Two failures can be shown on purpose, per site, with buttons in the view Overview (what they look like: [demo README](../demo/README.md#show-a-failure-the-two-buttons)).
+The server writes and removes flag files in a control folder; the programs of the site look for them. `../demo/sites.sh` sets all of this up.
+
+| part | option | effect while the file exists |
+|---|---|---|
+| `sensor.py` | `--pause-file <control>/<site id>.sensors-stopped` | no readings are made and **no sequence number is used up**; readings made before still go to the gateway |
+| `gateway.py` | `--offline-file <control>/<site id>.offline` | readings come in and become batch files as always; nothing is submitted, no try is counted (`--max-tries`), nothing goes to `dead/`, and Kupo is not asked about settling batches (their `--missing-grace` starts again afterwards). A submit that already runs is finished |
+| `server.py` | `--control-dir <control>` and `--site-outbox <site id>=<outbox>` (once per site) | switches the buttons on. Without `--control-dir` there are none and `POST /api/control` answers 404 |
+
+* **The request:** `POST /api/control` with the header `X-CyberTel-Control: 1` and the body `{"site": "AGR-MEN-01", "action": "disconnect"}`. Actions:
+  `stop-sensors`, `resume-sensors`, `disconnect`, `reconnect`. 403 without the header, 400 for a site that is not in the gateway file or an unknown action,
+  500 when the file cannot be written. The answer is `{"site", "control"}`. A page of another web site cannot send that header (the browser asks the server first,
+  and it does not allow it). The server has no login: whoever reaches it can use the buttons.
+* **`control` in `/api/state`** (on every gateway row, only with `--control-dir`): `sensors_stopped`, `offline`, `resuming` (resumed less than 60 s ago),
+  `waiting` (while offline: readings in the gateway's `buffer.jsonl` and pending batch files; null when there is no `--site-outbox` for the site) and `backlog`
+  (after the reconnect: `{"state", "total", "waiting", "missing", "refused"}`).
+* **The check after a reconnect:** `total` = every reading that was seen waiting while disconnected. `state` is `sending` while some of them still wait at the
+  gateway, then `checking`, and `arrived` only when the chain (as the page reads it) has every sequence number of every sensor from the last one before the
+  disconnect to the last one that waited. `missing` = some were refused by the contract, or are still not on the chain 180 s after the gateway sent everything;
+  the check goes on. `arrived` is shown for 120 s. It means "in a block", not yet final.
+* **Quiet sites:** a site that is stopped, disconnected, just resumed or catching up gets no "sends no data" and "no new batch" issues (`issues` keeps every
+  other problem).
+* **Limits:** what the server knows about a disconnect is in its memory. A server restarted while a site is disconnected reads the files again; one restarted
+  while the readings are on their way shows nothing about them (they are still sent). A site with sensors on another machine than the server would need another
+  way to carry the flags: server, gateways and sensors here share one file system.
+
 ## The gateway: from "sent" to "final"
 
 `gateway.py` writes the batch files and sends them (`--submit command`, normally `submit_contract.sh`). A batch is
@@ -284,6 +313,7 @@ The page has a header and three big view buttons, **Sensors**, **Trust** and **D
     in kWh.
   * The view and the selection are kept in the address (`#m=all`, `#m=compare&s=VIN_001|soil_moisture,...&r=300`); older addresses (`#s=...&r=...`,
     `#VIN_001|soil_moisture`) open Compare.
+  * The switch (in Compare with the time range buttons next to it) stays at the top while the view or the graphs scroll.
 * **Trust (button):** *Who may send data?* is a table of the gateways with Approved / Not approved, batches and readings stored, time of the last data.
   *Is the stored data safe?* says how many records are final and how many are waiting (in a block, fewer than `--final-depth` blocks on top; with the time that takes,
   measured from the node tip), and rolled back ones when there are any. **Check** next to a record compares the copy the gateway kept with the record on the chain
@@ -346,6 +376,7 @@ All older fields are unchanged. New:
 * Every row of `gateways` also has `site` (display name or null), `region`, `sector`, `sensors` (sensors whose newest
   batch was signed by this gateway), `sensors_live` (of them, those that are not silent), `issues` (list of short
   texts) and `status`.
+* With `--control-dir`, the rows of the listed gateways also have `control` ([the failure buttons](#the-failure-buttons-controlpy)).
 * Every row of `gateways` also has `wallet`: null (not read yet, or not a listed gateway) or `{"state": "ok"|"low"|"empty",
   "ada": money left for paying, "seconds_left", "text", "command"}` (`text` and `command` are null when all is well).
 * `status` is `issue` when `issues` is not empty, else `waiting` when the gateway has sent no batch yet, else `active`.

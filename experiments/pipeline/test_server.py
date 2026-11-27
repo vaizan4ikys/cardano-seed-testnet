@@ -1,9 +1,11 @@
 """Unit tests for server.py and what it serves: the demo status (the strip "Live demo · step N of 4" on the page),
 the check of one record (record_check.py, GET /api/check), the history of sensors (sensor_stats.py,
-GET /api/history) and the comparison that the page makes in the browser (run with node when node is installed).
+GET /api/history), the failure buttons (control.py, POST /api/control; also end to end with the real sensor.py and
+gateway.py) and the comparison that the page makes in the browser (run with node when node is installed).
 
   python3 -m unittest test_server
 """
+import argparse
 import contextlib
 import glob
 import hashlib
@@ -11,17 +13,22 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import control
 import gateway
 import layout
 import reader
@@ -35,9 +42,10 @@ PAGE = os.path.join(server.HERE, "page.html")
 
 
 @contextlib.contextmanager
-def serving(rd, copy_dirs=()):
+def serving(rd, copy_dirs=(), controls=None):
     """The real HTTP handler on a free port; gives the base URL."""
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(rd, os.devnull, copy_dirs=copy_dirs))
+    handler = server.make_handler(rd, os.devnull, copy_dirs=copy_dirs, controls=controls)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         yield "http://127.0.0.1:%d" % httpd.server_address[1]
@@ -522,6 +530,11 @@ class PageSensorsTest(unittest.TestCase):
         self.assertIn('data-mode="all">All sensors</button>', page)
         self.assertIn('data-mode="compare">Compare</button>', page)
         self.assertIn('var DEFAULT_MODE = "all";', page)
+        # the switch and the time range are in one bar that stays in sight while the view scrolls
+        bar = page[page.index('<div class="s-bar">'):page.index('<div id="s-all">')]
+        self.assertIn('id="s-mode"', bar)
+        self.assertIn('id="s-ranges"', bar)
+        self.assertRegex(page, r"\.s-bar \{ position: sticky; top: 0;")
         self.assertNotIn('id="chartbox"', page)          # the old single graph: a click on a card opens Compare
 
 
@@ -613,6 +626,571 @@ class PageComparisonTest(unittest.TestCase):
         self.assertEqual(self.result("button")[:4], (False, 2, 3, 0))
         self.assertIn("copy says 28.5 %, blockchain says 23.5 %", self.result("button")[4][0])
         self.assertEqual(self.got["original"], [234, 235, 2150])
+
+
+# ---------------------------------------------------------------- the failure buttons (control.py, POST /api/control)
+
+SITE = "AGR-MEN-01"
+
+
+class Outbox:
+    """Writes the files of a gateway's outbox, as gateway.py does."""
+
+    def __init__(self, folder):
+        self.folder, self.number = folder, 0
+        os.makedirs(os.path.join(folder, "dead"))
+
+    @staticmethod
+    def reading(seq, sensor_id="VIN_001"):
+        return {"sensor_id": sensor_id, "seq": seq, "ts": 1760000000 + seq, "kind": "soil_moisture", "value": 345,
+                "scale": 10}
+
+    def batch(self, seqs, status="pending", sensor_id="VIN_001"):
+        """A batch file with these readings and this status; returns its path."""
+        self.number += 1
+        data = layout.dump(layout.build_batch(SITE, self.number, [self.reading(n, sensor_id) for n in seqs]))
+        path = os.path.join(self.folder, "batch-%06d-%s.json" % (self.number, layout.batch_hash(data)))
+        with open(path, "wb") as f:
+            f.write(data)
+        self.set(path, status)
+        return path
+
+    @staticmethod
+    def set(path, status):
+        with open(path + ".status", "w") as f:
+            f.write(status)
+
+    def bury(self, path):
+        """Move a batch to dead/ (refused by the contract)."""
+        os.replace(path, os.path.join(self.folder, "dead", os.path.basename(path)))
+        os.remove(path + ".status")
+
+    def buffer(self, seqs, cut_line=False):
+        with open(os.path.join(self.folder, "buffer.jsonl"), "w") as f:
+            f.write("".join(json.dumps(self.reading(n)) + "\n" for n in seqs))
+            if cut_line:
+                f.write('{"sensor_id":"VIN_001","se')
+
+
+def keys(*seqs, sensor_id="VIN_001"):
+    return {(sensor_id, n) for n in seqs}
+
+
+class ControlCase(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="control-test-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.flags = os.path.join(self.dir, "control")             # does not exist yet
+        self.outbox = Outbox(os.path.join(self.dir, "outboxC"))
+        self.clock, self.on_chain = FakeClock(NOW), {}
+        self.controls = self.make()
+
+    def make(self):
+        return control.Controls(self.flags, SITES, {SITE: self.outbox.folder}, self.chain, self.clock)
+
+    def chain(self, site):
+        return {sensor_id: set(numbers) for sensor_id, numbers in self.on_chain.items()} if site == SITE else {}
+
+    def arrive(self, *seqs):
+        self.on_chain.setdefault("VIN_001", set()).update(seqs)
+
+    def backlog(self):
+        return self.controls.report(SITE)["backlog"]
+
+
+class GatewayFilesTest(ControlCase):
+    def test_waiting_are_the_buffer_and_the_pending_batches(self):
+        self.outbox.batch([1, 2], "final")
+        self.outbox.batch([3, 4], "settling")
+        self.outbox.batch([5], "sent")
+        self.outbox.batch([6, 7], "pending")
+        self.outbox.batch([8], "pending 12")
+        self.outbox.bury(self.outbox.batch([9]))
+        self.outbox.buffer([10, 11], cut_line=True)
+        files = control.GatewayFiles(self.outbox.folder)
+        self.assertEqual(files.waiting(), keys(6, 7, 8, 10, 11))
+        self.assertEqual(files.refused(), keys(9))
+
+    def test_a_batch_that_goes_back_to_pending_counts_again(self):
+        path = self.outbox.batch([1], "settling")
+        files = control.GatewayFiles(self.outbox.folder)
+        self.assertEqual(files.waiting(), set())
+        self.outbox.set(path, "pending")                       # its block was replaced
+        self.assertEqual(files.waiting(), keys(1))
+        self.outbox.set(path, "final")
+        self.assertEqual(files.waiting(), set())
+
+    def test_a_reading_in_the_buffer_and_in_a_batch_counts_once(self):
+        self.outbox.batch([1, 2])
+        self.outbox.buffer([1, 2, 3])
+        self.assertEqual(control.GatewayFiles(self.outbox.folder).waiting(), keys(1, 2, 3))
+
+    def test_no_outbox(self):
+        self.assertIsNone(control.GatewayFiles(os.path.join(self.dir, "nowhere")).waiting())
+
+
+class CountMissingTest(unittest.TestCase):
+    def test_all_there(self):
+        self.assertEqual(control.count_missing(keys(5, 6, 7), {"VIN_001": 4}, {"VIN_001": {1, 4, 5, 6, 7, 8}}), 0)
+
+    def test_holes_inside_and_before_the_held_readings(self):
+        chain = {"VIN_001": {4, 7, 9}}
+        self.assertEqual(control.count_missing(keys(7, 8, 9), {"VIN_001": 4}, chain), 3)        # 5, 6 and 8
+        self.assertEqual(control.count_missing(keys(7, 8, 9), {}, chain), 1)                    # 8
+
+    def test_a_restarted_sensor_is_no_gap(self):
+        self.assertEqual(control.count_missing(keys(5000001), {"VIN_001": 4}, {"VIN_001": {4, 5000001}}), 0)
+
+    def test_every_sensor_is_checked(self):
+        held = keys(1, 2) | keys(11, 12, sensor_id="VIN_002")
+        self.assertEqual(control.count_missing(held, {}, {"VIN_001": {1, 2}}), 2)
+
+
+class ControlsTest(ControlCase):
+    def test_flags_are_written_and_removed(self):
+        for action, name, there in (("stop-sensors", SITE + ".sensors-stopped", True),
+                                    ("disconnect", SITE + ".offline", True),
+                                    ("resume-sensors", SITE + ".sensors-stopped", False),
+                                    ("reconnect", SITE + ".offline", False),
+                                    ("reconnect", SITE + ".offline", False)):        # twice does no harm
+            self.controls.apply(SITE, action)
+            self.assertEqual(os.path.exists(os.path.join(self.flags, name)), there, action)
+
+    def test_only_known_sites_and_actions(self):
+        for site, action in (("../x", "disconnect"), ("GW01", "disconnect"), (None, "disconnect"), (SITE, "explode"),
+                             (SITE, None), ([SITE], "disconnect"), (SITE, ["disconnect"])):
+            with self.assertRaises(ValueError, msg=(site, action)):
+                self.controls.apply(site, action)
+        self.assertFalse(os.path.exists(self.flags))
+
+    def test_from_the_disconnect_until_all_have_arrived(self):
+        self.arrive(1, 2)
+        self.controls.apply(SITE, "disconnect")
+        self.outbox.buffer([3])
+        self.assertEqual(self.controls.report(SITE)["waiting"], 1)
+        first = self.outbox.batch([3, 4])
+        second = self.outbox.batch([5, 6])
+        self.outbox.buffer([7])
+        now = self.controls.report(SITE)
+        self.assertEqual((now["offline"], now["waiting"], now["backlog"]), (True, 5, None))
+        self.controls.apply(SITE, "reconnect")
+        self.assertEqual(self.backlog(), {"state": "sending", "total": 5, "waiting": 5, "missing": 0, "refused": 0})
+        self.outbox.set(first, "settling")
+        self.outbox.batch([8])                       # made after the reconnect: not one of those that waited
+        self.assertEqual((self.backlog()["state"], self.backlog()["waiting"]), ("sending", 3))
+        self.outbox.set(second, "settling")
+        self.outbox.buffer([])
+        self.outbox.batch([7], "settling")
+        self.arrive(3, 4, 5, 6)                      # the page has not seen the last one yet
+        self.assertEqual((self.backlog()["state"], self.backlog()["missing"]), ("checking", 1))
+        self.arrive(7)
+        self.assertEqual(self.backlog(), {"state": "arrived", "total": 5, "waiting": 0, "missing": 0, "refused": 0})
+        self.clock.t += control.ARRIVED_SHOWN_S - 1
+        self.assertEqual(self.backlog()["state"], "arrived")
+        self.clock.t += 1
+        self.assertIsNone(self.backlog())
+
+    def disconnect_and_send(self, seqs, status="settling"):
+        """Disconnect, let these readings wait, reconnect, and let the gateway send them."""
+        self.controls.apply(SITE, "disconnect")
+        path = self.outbox.batch(seqs)
+        self.controls.report(SITE)
+        self.controls.apply(SITE, "reconnect")
+        self.outbox.set(path, status)
+        return path
+
+    def test_arrived_is_not_said_while_a_number_is_missing(self):
+        self.arrive(1)
+        self.disconnect_and_send([3, 4])             # 2 never reached the gateway
+        self.arrive(3, 4)
+        self.assertEqual((self.backlog()["state"], self.backlog()["missing"]), ("checking", 1))
+        self.clock.t += control.MISSING_AFTER_S
+        self.assertEqual((self.backlog()["state"], self.backlog()["missing"]), ("missing", 1))
+        self.clock.t += 3600
+        self.assertEqual(self.backlog()["state"], "missing")                    # it stays until it is there
+        self.arrive(2)
+        self.assertEqual(self.backlog()["state"], "arrived")
+
+    def test_refused_readings_are_said_at_once(self):
+        path = self.disconnect_and_send([1, 2], "pending")
+        self.outbox.bury(path)
+        got = self.backlog()
+        self.assertEqual((got["state"], got["refused"], got["missing"]), ("missing", 2, 2))
+        self.disconnect_and_send([3])                # a new disconnect starts afresh, without the refused ones
+        self.arrive(3)
+        self.assertEqual((self.backlog()["state"], self.backlog()["total"]), ("arrived", 1))
+
+    def test_a_second_disconnect_while_catching_up_keeps_following_the_first_readings(self):
+        self.controls.apply(SITE, "disconnect")
+        first = self.outbox.batch([1])
+        self.controls.report(SITE)
+        self.controls.apply(SITE, "reconnect")
+        self.controls.apply(SITE, "disconnect")
+        self.outbox.batch([2])
+        self.assertEqual(self.controls.report(SITE)["waiting"], 2)
+        self.controls.apply(SITE, "reconnect")
+        self.assertEqual(self.backlog()["total"], 2)
+        self.outbox.set(first, "settling")
+
+    def test_nothing_waited(self):
+        self.controls.apply(SITE, "disconnect")
+        self.controls.apply(SITE, "reconnect")
+        self.assertIsNone(self.backlog())
+
+    def test_a_restarted_server_looks_at_the_files_again(self):
+        self.controls.apply(SITE, "disconnect")
+        self.outbox.batch([1, 2])
+        again = self.make()
+        self.assertEqual(again.report(SITE)["waiting"], 2)
+        os.remove(os.path.join(self.flags, SITE + ".offline"))     # removed by hand
+        self.assertEqual(again.report(SITE)["backlog"]["state"], "sending")
+
+    def test_the_count_is_unknown_without_an_outbox(self):
+        self.controls.apply("ENE-LUG-01", "disconnect")
+        now = self.controls.report("ENE-LUG-01")
+        self.assertEqual((now["offline"], now["waiting"]), (True, None))
+        self.controls.apply("ENE-LUG-01", "reconnect")
+        self.assertIsNone(self.controls.report("ENE-LUG-01")["backlog"])      # nothing is claimed
+
+    def test_resuming_and_quiet(self):
+        self.assertFalse(control.is_quiet(self.controls.report(SITE)))
+        self.controls.apply(SITE, "resume-sensors")                           # they were not stopped
+        self.assertFalse(self.controls.report(SITE)["resuming"])
+        self.controls.apply(SITE, "stop-sensors")
+        self.assertTrue(control.is_quiet(self.controls.report(SITE)))
+        self.controls.apply(SITE, "resume-sensors")
+        self.assertTrue(self.controls.report(SITE)["resuming"])
+        self.assertTrue(control.is_quiet(self.controls.report(SITE)))
+        self.clock.t += control.RESUME_GRACE_S
+        self.assertFalse(control.is_quiet(self.controls.report(SITE)))
+        self.disconnect_and_send([1])
+        self.assertTrue(control.is_quiet(self.controls.report(SITE)))         # catching up
+        self.arrive(1)
+        self.assertFalse(control.is_quiet(self.controls.report(SITE)))
+
+
+def post(url, body, header=True, raw=None):
+    """POST /api/control; returns (status code, decoded answer or None)."""
+    headers = {"Content-Type": "application/json"}
+    if header:
+        headers[server.CONTROL_HEADER] = "1"
+    data = raw if raw is not None else json.dumps(body).encode()
+    request = urllib.request.Request(url + "/api/control", data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as r:
+            return r.status, json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        e.close()
+        return e.code, None
+
+
+class ControlEndpointTest(ControlCase):
+    def setUp(self):
+        super().setUp()
+        self.rd = reader.Reader(FakeKupo(), FakeTip(), gateways=SITES, clock=self.clock, log=lambda m: None)
+
+    def test_a_button_through_the_server(self):
+        with serving(self.rd, controls=self.controls) as url:
+            code, answer = post(url, {"site": SITE, "action": "stop-sensors"})
+            self.assertEqual((code, answer["site"], answer["control"]["sensors_stopped"]), (200, SITE, True))
+            self.assertTrue(os.path.exists(os.path.join(self.flags, SITE + ".sensors-stopped")))
+            rows = {g["name"]: g for g in get_json(url + "/api/state")["gateways"]}
+            self.assertTrue(rows[SITE]["control"]["sensors_stopped"])
+            self.assertFalse(rows["ENE-LUG-01"]["control"]["sensors_stopped"])
+
+    def test_what_is_refused(self):
+        good = {"site": SITE, "action": "disconnect"}
+        with serving(self.rd, controls=self.controls) as url:
+            self.assertEqual(post(url, good, header=False)[0], 403)
+            for body in ({"site": "nobody", "action": "disconnect"}, {"site": SITE, "action": "stop"}, [SITE], {},
+                         {"site": {"a": 1}, "action": "disconnect"}):
+                self.assertEqual(post(url, body)[0], 400, body)
+            self.assertEqual(post(url, None, raw=b"not json")[0], 400)
+            self.assertEqual(post(url, None, raw=b" " * (server.CONTROL_MAX_BODY + 1))[0], 400)
+            self.assertEqual(status_of(url + "/api/control?site=%s&action=disconnect" % SITE), 404)   # not by GET
+            preflight = urllib.request.Request(url + "/api/control", method="OPTIONS")
+            self.assertEqual(status_of(preflight), 501)          # so no other web site can send the header
+        self.assertFalse(os.path.exists(self.flags))
+
+    def test_a_flag_that_cannot_be_written(self):
+        with open(self.flags, "w") as f:
+            f.write("a file where the folder should be")
+        with serving(self.rd, controls=self.controls) as url:
+            self.assertEqual(post(url, {"site": SITE, "action": "disconnect"})[0], 500)
+
+    def test_without_a_control_folder_there_are_no_buttons(self):
+        with serving(self.rd) as url:
+            self.assertEqual(post(url, {"site": SITE, "action": "disconnect"})[0], 404)
+            self.assertNotIn("control", get_json(url + "/api/state")["gateways"][0])
+
+    def test_the_options_of_the_server(self):
+        done = subprocess.run([sys.executable, os.path.join(server.HERE, "server.py"), "--help"],
+                              capture_output=True, text=True, timeout=30)
+        self.assertIn("--control-dir", done.stdout)
+        self.assertEqual(server.parse_site_outbox("A=/tmp/x=y"), ("A", "/tmp/x=y"))
+        for bad in ("A", "=x", "A="):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                server.parse_site_outbox(bad)
+
+
+# ---- end to end: the real sensor.py and gateway.py, the real server handler, a chain that is a folder
+
+SUBMIT = """import os, shutil, sys, time
+time.sleep(0.05)
+name = os.path.basename(sys.argv[1])
+shutil.copy(sys.argv[1], os.path.join(sys.argv[2], name + ".tmp"))
+os.replace(os.path.join(sys.argv[2], name + ".tmp"), os.path.join(sys.argv[2], name))
+"""
+
+
+class ButtonsEndToEndTest(unittest.TestCase):
+    """Stop and resume the sensors, disconnect and reconnect: no reading is lost, and the page is told the truth."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="buttons-test-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.flags, self.outbox, self.chain_dir = (os.path.join(self.dir, n) for n in ("control", "outbox", "chain"))
+        os.makedirs(self.chain_dir)
+        self.kupo, self.mined, self.stop = FakeKupo(), set(), threading.Event()
+        self.rd = reader.Reader(self.kupo, FakeTip(), gateways=SITES, log=lambda m: None, silent_after=2)
+        self.controls = control.Controls(self.flags, SITES, {SITE: self.outbox}, self.rd.sequence_numbers)
+
+    def mine(self):
+        """The chain: every batch file in chain_dir becomes a transaction; the reader reads it."""
+        for name in sorted(os.listdir(self.chain_dir)):
+            if name.endswith(".json") and name not in self.mined:
+                self.mined.add(name)
+                with open(os.path.join(self.chain_dir, name), "rb") as f:
+                    obj = json.loads(f.read())
+                self.kupo.add(5000 + len(self.mined), "tx" + name, obj)
+        self.rd.poll_once()
+
+    def start(self, args):
+        proc = subprocess.Popen([sys.executable] + args, cwd=server.HERE, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc
+
+    def start_site(self):
+        """The gateway and the sensors of the vineyard, started with the flag files that sites.sh gives them."""
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        submit = os.path.join(self.dir, "submit.py")
+        with open(submit, "w") as f:
+            f.write(SUBMIT)
+        command = " ".join(shlex.quote(x) for x in (sys.executable, submit, "{file}", self.chain_dir))
+        gw = self.start(["gateway.py", "--B", "8", "--T", "0.3", "--listen-port", str(port), "--outbox", self.outbox,
+                         "--gateway-id", SITE, "--submit", "command", "--submit-command", command, "--retry", "0.2",
+                         "--max-tries", "2", "--offline-file", os.path.join(self.flags, control.OFFLINE_FLAG % SITE)])
+        sensors = self.start(["sensor.py", "--sensors", "3", "--interval", "0.1", "--port", str(port), "--prefix",
+                              "VIN", "--seq-start", "1000",
+                              "--pause-file", os.path.join(self.flags, control.SENSORS_FLAG % SITE)])
+        return gw, sensors
+
+    def wait_for(self, what, condition, seconds=30):
+        end = time.time() + seconds
+        while time.time() < end:
+            self.mine()
+            got = condition()
+            if got:
+                return got
+            time.sleep(0.1)
+        self.fail("waited %d s for: %s" % (seconds, what))
+
+    def count_on_chain(self):
+        return sum(len(numbers) for numbers in self.rd.sequence_numbers(SITE).values())
+
+    def test_stop_resume_disconnect_reconnect(self):
+        gw, sensors = self.start_site()
+        with serving(self.rd, controls=self.controls) as url:
+            def row():
+                return [g for g in get_json(url + "/api/state")["gateways"] if g["name"] == SITE][0]
+            self.wait_for("the first readings", lambda: self.count_on_chain() >= 10)
+
+            # stop the sensors: after the last readings nothing more arrives, and that is no "issue"
+            self.assertEqual(post(url, {"site": SITE, "action": "stop-sensors"})[0], 200)
+            self.wait_for("the sensors to fall silent", lambda: row()["sensors_live"] == 0)
+            stopped_at = self.count_on_chain()
+            time.sleep(0.8)
+            self.mine()
+            self.assertEqual(self.count_on_chain(), stopped_at)
+            self.assertEqual(row()["issues"], [])
+            post(url, {"site": SITE, "action": "resume-sensors"})
+            self.wait_for("new readings", lambda: self.count_on_chain() >= stopped_at + 10)
+
+            # disconnect: the readings wait at the gateway, none reaches the chain
+            post(url, {"site": SITE, "action": "disconnect"})
+            time.sleep(0.6)                      # a submit that was under way ends
+            self.mine()
+            offline_at = len(self.mined)
+            waiting = self.wait_for("40 waiting readings",
+                                    lambda: (row()["control"]["waiting"] or 0) >= 40 and row()["control"]["waiting"])
+            self.assertEqual(len(self.mined), offline_at)
+            self.assertFalse(os.path.isdir(os.path.join(self.outbox, "dead")))   # --max-tries 2 was not used up
+
+            post(url, {"site": SITE, "action": "reconnect"})
+            seen = []
+            def arrived():
+                backlog = row()["control"]["backlog"]
+                seen.append(backlog)
+                return backlog and backlog["state"] == "arrived" and backlog
+            done = self.wait_for("all of them on the chain", arrived)
+            self.assertGreaterEqual(done["total"], waiting)
+            left = [b["waiting"] for b in seen if b["state"] == "sending"]
+            self.assertEqual(left, sorted(left, reverse=True))              # it counts down
+            self.assertNotIn("missing", [b["state"] for b in seen])
+            sensors.send_signal(signal.SIGTERM)
+            sensors.wait(timeout=20)
+            gw.send_signal(signal.SIGTERM)
+            gw.wait(timeout=30)
+        self.mine()
+        numbers = self.rd.sequence_numbers(SITE)
+        self.assertEqual(sorted(numbers), ["VIN_001", "VIN_002", "VIN_003"])
+        for sensor_id, found in numbers.items():         # every number from the first to the last: nothing lost
+            self.assertEqual(sorted(found), list(range(1000, max(found) + 1)), sensor_id)
+        self.assertEqual(control.GatewayFiles(self.outbox).waiting(), set())
+
+
+# ---- sites.sh gives the programs the flag files, and keeps the batches that wait over a restart
+
+DEMO = os.path.join(server.HERE, "..", "demo")
+
+
+class SitesButtonsTest(unittest.TestCase):
+    def dry_run(self, command):
+        env = dict(os.environ, CHAIN_HOST="local")
+        done = subprocess.run(["bash", os.path.join(DEMO, "sites.sh"), command, "--dry-run"], capture_output=True,
+                              text=True, timeout=60, env=env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def test_start_gives_every_program_its_flag_file(self):
+        out = self.dry_run("start")
+        self.assertIn("rm -f /tmp/sites-logs/control/*", out)
+        self.assertLess(out.index("rm -f /tmp/sites-logs/control/*"), out.index("server.py"))
+        # the commands are printed quoted (printf %q): without the backslashes they read as they run
+        plain = out.replace("\\", "")
+        self.assertIn("--control-dir /tmp/sites-logs/control", plain)
+        for letter, site in zip("CDEF", ("AGR-MEN-01", "AGR-MAG-01", "ENE-LUG-01", "ENE-BEL-01")):
+            self.assertIn("--site-outbox %s=/tmp/sites-run-<time>/outbox%s" % (site, letter), plain)
+            self.assertIn("--offline-file /tmp/sites-logs/control/" + control.OFFLINE_FLAG % site, plain)
+            self.assertIn("--pause-file /tmp/sites-logs/control/" + control.SENSORS_FLAG % site, plain)
+
+    def test_stop_clears_the_buttons_before_the_processes_stop(self):
+        out = self.dry_run("stop")
+        self.assertLess(out.index("rm -f /tmp/sites-logs/control/*"), out.index("stop-all"))
+
+    def test_the_leader_demo_has_no_buttons(self):
+        with open(os.path.join(DEMO, "demo.sh")) as f:
+            script = f.read()
+        for option in ("--control-dir", "--offline-file", "--pause-file"):
+            self.assertNotIn(option, script)
+
+    def test_unfinished_batches_of_the_last_run(self):
+        """remote.sh unfinished: how many batches are not final, and whether this chain knows the run."""
+        with tempfile.TemporaryDirectory() as d:
+            run = os.path.join(d, "run")
+            outbox = Outbox(os.path.join(run, "outboxC"))
+            outbox.batch([1], "final")
+            settling = outbox.batch([2], "settling")
+            outbox.batch([3], "pending 4")
+            outbox.bury(outbox.batch([4]))
+            outbox.buffer([5])
+            with open(settling + ".tx", "w") as f:
+                json.dump({"txid": "ab" * 32}, f)
+
+            class Kupo(BaseHTTPRequestHandler):
+                known = []
+
+                def do_GET(self):
+                    body = json.dumps([{}] if self.path.split("@")[-1] in self.known else []).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+                def log_message(self, *a):
+                    pass
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), Kupo)
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            self.addCleanup(httpd.server_close)
+            self.addCleanup(httpd.shutdown)
+
+            def ask(folder):
+                env = dict(os.environ, REMOTE_LOGDIR=os.path.join(d, "logs"))
+                done = subprocess.run(["bash", os.path.join(DEMO, "remote.sh"), "unfinished", folder,
+                                       "http://127.0.0.1:%d" % httpd.server_address[1]],
+                                      capture_output=True, text=True, timeout=30, env=env)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return done.stdout.strip()
+            self.assertEqual(ask(run), "3 no")                    # settling, pending and the buffer; another chain
+            Kupo.known.append("ab" * 32)
+            self.assertEqual(ask(run), "3 yes")
+            self.assertEqual(ask(os.path.join(d, "gone")), "0 no")
+
+
+# ---- what the page says about the buttons
+
+CONTROL_CASES = """
+function site(control, live) { return {control: control, live: live === undefined ? 6 : live, sensors: 6}; }
+var base = {sensors_stopped: false, offline: false, resuming: false, waiting: null, backlog: null};
+function c(more) { return Object.assign({}, base, more); }
+function back(state, more) { return c({backlog: Object.assign({state: state, total: 120, waiting: 0, missing: 0, refused: 0}, more)}); }
+console.log(JSON.stringify({
+  none: [controlNote(site(null)), controlNote(site(c({}))), controlNote(site(c({resuming: true}), 6))],
+  offline: controlNote(site(c({offline: true, waiting: 1234}))),
+  one: controlNote(site(c({offline: true, waiting: 1}))),
+  unknown: controlNote(site(c({offline: true}))),
+  both: controlNote(site(c({offline: true, waiting: 0, sensors_stopped: true}))),
+  stopped: controlNote(site(c({sensors_stopped: true}))),
+  resuming: controlNote(site(c({resuming: true}), 0)),
+  sending: controlNote(site(back("sending", {waiting: 80}))),
+  checking: controlNote(site(back("checking", {missing: 3}))),
+  arrived: controlNote(site(back("arrived"))),
+  missing: controlNote(site(back("missing", {missing: 5}))),
+  refused: controlNote(site(back("missing", {missing: 7, refused: 7})))
+}));
+"""
+
+
+class PageControlTest(unittest.TestCase):
+    def page(self):
+        with open(PAGE, encoding="utf-8") as f:
+            return f.read()
+
+    def test_page_and_server_agree(self):
+        page = self.page()
+        self.assertIn('var CONTROL_HEADER = "%s";' % server.CONTROL_HEADER, page)
+        self.assertEqual(sorted(re.findall(r'\{action: "([a-z-]+)"', page)), sorted(control.ACTIONS))
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_words(self):
+        page = self.page()
+        block = page[page.index("// ---- control: pure functions"):page.index("// ---- control: end")]
+        done = subprocess.run([shutil.which("node"), "-e", block + CONTROL_CASES], capture_output=True, text=True,
+                              timeout=30, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout)
+        self.assertEqual(got["none"], [None, None, None])
+        self.assertIn("Disconnected: 1,234 readings waiting at the gateway. Stopped by you", got["offline"]["text"])
+        self.assertIn("1 reading waiting", got["one"]["text"])
+        self.assertIn("how many is not known", got["unknown"]["text"])
+        self.assertIn("sensors are stopped by you too", got["both"]["text"])
+        self.assertEqual(got["stopped"]["pill"], "Stopped by you")
+        self.assertIn("stopped by you: the site sends no data", got["stopped"]["text"])
+        self.assertTrue(got["offline"]["stopped"] and got["stopped"]["stopped"])
+        self.assertIn("waiting for new readings", got["resuming"]["text"])
+        self.assertIn("80 readings waiting at the gateway, of 120", got["sending"]["text"])
+        for name in ("sending", "checking", "missing", "refused"):          # "arrived" only after the check
+            self.assertNotIn("arrived", got[name]["text"])
+            self.assertFalse(got[name]["good"])
+        self.assertEqual(got["arrived"]["text"], "All 120 readings that waited arrived on the blockchain (checked: no "
+                                                 "sequence number is missing).")
+        self.assertTrue(got["arrived"]["good"])
+        self.assertIn("5 readings not on the blockchain", got["missing"]["text"])
+        self.assertIn("7 readings refused by the contract", got["refused"]["text"])
 
 
 if __name__ == "__main__":

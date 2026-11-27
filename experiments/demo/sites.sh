@@ -12,8 +12,11 @@
 #                        ADA is filled to 5,000 ADA, a missing collateral coin is made (p1-topup.sh). Nothing is stopped;
 #                        batches that waited for money are sent by themselves. Safe to repeat.
 #   ./sites.sh start     preflight, then the page server, 4 gateways and 4 groups of sensors (26); leaves everything
-#                        running; prints the address of the page and the ssh tunnel command
-#   ./sites.sh stop      sensors first (waits for them), then the gateways, then the page server
+#                        running; prints the address of the page and the ssh tunnel command. While the last run still
+#                        has batches that are not final (and the chain is still the same), its outboxes are used again:
+#                        those batches are sent and followed until they are final
+#   ./sites.sh stop      clears the page's buttons, then stops the sensors (waits for them), then the gateways, then
+#                        the page server
 #   ./sites.sh status    processes, chain tip, last batch of each site, state of the sites on the page
 #   ./sites.sh tunnel        Mac mode: open the ssh tunnel to the page, if it is not open (start does this itself)
 #   ./sites.sh tunnel-stop   Mac mode: close that tunnel
@@ -37,7 +40,12 @@
 #
 # Logs and pid file: /tmp/sites-logs on the chain host (demo.sh uses /tmp/demo-logs). Outboxes: /tmp/sites-run-<time>/.
 # Each sensor group also keeps its waiting readings in /tmp/sites-logs/queue-<letter>.jsonl. A new run (stop, start)
-# uses the same files, so readings that waited while a gateway was away are delivered after the restart.
+# uses the same files, so readings that waited while a gateway was away are delivered after the restart. The same for
+# the batches that wait in the gateways: start uses the last run's folder again while it has batches that are not final
+# and the chain lists a transaction of that run (so old batches are never sent to a new chain).
+# The buttons of the page ("Stop sensors", "Disconnect", for each site in the Overview) write flag files into
+# /tmp/sites-logs/control (pipeline/control.py): <site id>.sensors-stopped stops the sensors of a site,
+# <site id>.offline keeps its gateway from sending. start and stop remove all of them.
 # Needs: pipeline/sensor.py --prefix / --kinds, pipeline/server.py --only-listed (the page code of the same branch).
 # Money: a site sends one batch per 10 s, about 0.0126 ADA each: 5,000 ADA last about 6 weeks. setup and topup (and
 # dashboard.sh start) fill the wallets; start does not. The page warns when a wallet has less than about a day left.
@@ -46,7 +54,9 @@
 # the leader demo (demo.sh) next to it, all steps PASS. Mac -> VM mode (seedvm), 26 November 2026, called by
 # dashboard.sh: setup, start, stop and the tunnel worked ("status" of this script was not run from the Mac).
 # 27 November 2026, from the Mac, while the sites were running: topup (filled A to F, and a second run did nothing).
-# Not run on the real VM: setup with the new funding on a new chain (p1-sites.sh alone was run on funded wallets).
+# Not run on the real VM: setup with the new funding on a new chain (p1-sites.sh alone was run on funded wallets), and
+# the page's buttons and the reuse of the last run's folder (27 November 2026: only on the Mac, local mode, with the
+# real programs and a stand-in for docker and the chain).
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 HERE=$ROOT/experiments/demo
@@ -61,6 +71,7 @@ LOGDIR=/tmp/sites-logs               # logs and pid file of the sites (demo.sh u
 RUNPREFIX=/tmp/sites-run             # outbox folders: /tmp/sites-run-<time>
 QUEUE_PREFIX=$LOGDIR/queue           # the sensors keep waiting readings in <prefix>-<letter>.jsonl (same file after a restart)
 DEMO_LOGDIR=/tmp/demo-logs           # the leader demo's pid folder (only looked at, to refuse to start next to it)
+CONTROL_DIR=$LOGDIR/control          # flag files of the page's buttons (names as in pipeline/control.py)
 B=100; T=10                          # gateway batch: 100 readings or 10 s (a site of 6 or 8 sensors sends 30 to 40 per batch)
 RETRY=5                              # seconds between resends of a pending batch
 FINAL_BLOCKS=60                      # a batch is final 60 blocks deep
@@ -420,13 +431,47 @@ preflight_sites() {
   esac
 }
 
+# clear_flags: every button of the page back to normal (no site stopped or disconnected)
+clear_flags() { vmd "mkdir -p $CONTROL_DIR && rm -f $CONTROL_DIR/*"; }
+
+# choose_run: sets RUN, the folder of the gateways' outboxes. The last run's folder is used again when it still has
+# batches that are not final (for example a site was disconnected when the sites were stopped) and the chain lists a
+# transaction of that run: its gateways then send and follow them. Else a new folder.
+choose_run() {
+  local last
+  if [ $DRY = 1 ]; then
+    say "  (the last run's folder is used again when it has batches that are not final; else a new one)"
+    remote newrun; RUN="$RUNPREFIX-<time>"; return 0
+  fi
+  last=$(remote rundir | tail -1)
+  set -- 0 no
+  [ -n "$last" ] && set -- $(remote unfinished "$last" "$KUPO_URL" | tail -1)
+  case "${1:-}" in
+    ''|*[!0-9]*) stop_here "could not look at the batches of the last run ($last)" "./sites.sh start again";;
+  esac
+  if [ "$1" -gt 0 ] && [ "${2:-no}" = yes ]; then
+    RUN=$last
+    ok "the last run's folder is used again: $1 batch(es) in it are not final yet"
+    return 0
+  fi
+  [ "${1:-0}" -gt 0 ] && say "  note  $last has $1 batch(es) that are not final, but this chain has no transaction of" \
+    "that run (another chain): they are left there"
+  RUN=$(remote newrun | tail -1)
+}
+
 # start_server: the page server with the site file; only the sites of the file are shown. --copy-dir = the outboxes of
 # the gateways (every run): "Check" on the page compares their batch files with the chain. The single quotes keep the
-# wildcards for the server, which looks for the folders at every check.
+# wildcards for the server, which looks for the folders at every check. --control-dir switches the page's buttons on;
+# --site-outbox tells the server where to count the readings that wait at a disconnected gateway.
 start_server() {
-  local cmd
+  local cmd letter id _rest
   cmd="python3 -u server.py --port $PORT --gateways-file sites.json --only-listed --silent-after $SILENT"
-  cmd="$cmd --kupo $KUPO_URL --copy-dir '$RUNPREFIX-*/outbox*'"
+  cmd="$cmd --kupo $KUPO_URL --copy-dir '$RUNPREFIX-*/outbox*' --control-dir $CONTROL_DIR"
+  while IFS="|" read -r letter id _rest; do
+    cmd="$cmd --site-outbox $id=$RUN/outbox$letter"
+  done <<EOF
+$(sites)
+EOF
   remote start server $VPIPE "$cmd" | tail -1
 }
 
@@ -436,19 +481,20 @@ start_gateway() {
   cmd="env GATEWAY=$letter python3 -u gateway.py --B $B --T $T --listen-port $port"
   cmd="$cmd --outbox $RUN/outbox$letter --gateway-id $id"
   cmd="$cmd --submit command --submit-command './submit_contract.sh {file} {hash}' --retry $RETRY"
-  cmd="$cmd --kupo $KUPO_URL --final-blocks $FINAL_BLOCKS"
+  cmd="$cmd --kupo $KUPO_URL --final-blocks $FINAL_BLOCKS --offline-file $CONTROL_DIR/$id.offline"
   remote start gw$letter $VPIPE "$cmd" | tail -1
 }
 
-# start_sensors LETTER PORT PREFIX KINDS COUNT SITE_NO: the COUNT sensors of one site. SITE_NO = number of the site (1..4):
+# start_sensors LETTER PORT PREFIX KINDS COUNT SITE_NO ID: the COUNT sensors of one site. SITE_NO = number of the site (1..4):
 # the sequence numbers start at <epoch> + SITE_NO * SEQ_STEP, so a restarted sensor never reuses a number (the step is
 # far larger than any run, and it does not depend on how many sensors a site has). The waiting readings are kept in a
 # queue file with a fixed name per site, so they survive a restart.
 start_sensors() {
-  local letter=$1 port=$2 prefix=$3 kinds=$4 count=$5 site_no=$6 cmd seq
+  local letter=$1 port=$2 prefix=$3 kinds=$4 count=$5 site_no=$6 id=$7 cmd seq
   seq=$(( $(date +%s) + SEQ_STEP * site_no ))
   cmd="python3 -u sensor.py --sensors $count --interval $INTERVAL --port $port --prefix $prefix --kinds $kinds"
   cmd="$cmd --outlier-pct 0 --seq-start $seq --queue-file $QUEUE_PREFIX-$letter.jsonl"
+  cmd="$cmd --pause-file $CONTROL_DIR/$id.sensors-stopped"
   remote start sensors$letter $VPIPE "$cmd" | tail -1
 }
 
@@ -497,7 +543,8 @@ on_int() { say; say "interrupted: stopping what was started"; stop_all; exit 130
 # start_processes: the page server, then the gateway and the sensor group of every site (sets RUN, the run directory)
 start_processes() {
   local letter id port prefix kinds count site_no=0
-  if [ $DRY = 1 ]; then remote newrun; RUN="$RUNPREFIX-<time>"; else RUN=$(remote newrun | tail -1); fi
+  clear_flags
+  choose_run
   say "  $(start_server)"
   if [ $DRY = 0 ]; then
     wait_page || stop_here "the page did not answer at $URL within $((PAGE_TRIES * PAGE_TRY_WAIT)) s" \
@@ -510,7 +557,7 @@ start_processes() {
   while IFS="|" read -r letter id _name _region _sector prefix kinds count port; do
     site_no=$((site_no + 1))
     say "  $(start_gateway $letter $id $port)"
-    say "  $(start_sensors $letter $port $prefix $kinds $count $site_no)"
+    say "  $(start_sensors $letter $port $prefix $kinds $count $site_no $id)"
   done <<EOF
 $(sites)
 EOF
@@ -566,8 +613,10 @@ cmd_start() {
 # stop and status
 # ======================================================================================================
 
-# stop_all: sensors first (remote.sh waits for them), then the gateways, then the server; then the tunnel
+# stop_all: the buttons back to normal first (so a disconnected gateway can send while it stops); then the sensors
+# first (remote.sh waits for them), then the gateways, then the server; then the tunnel
 stop_all() {
+  clear_flags
   remote stop-all 2>/dev/null | sed 's/^/  /'
   stop_tunnel
 }
@@ -598,6 +647,11 @@ for g in state.get("gateways", []):
     issues = "; ".join(g.get("issues") or [])
     print("  %-11s %-12s %-8s %s  batches %s%s" % (g.get("name"), g.get("site") or "", g.get("status", "?"), live,
                                                   g.get("batches", "?"), ("  issues: " + issues) if issues else ""))
+    buttons = g.get("control") or {}
+    if buttons.get("sensors_stopped"):
+        print("              sensors stopped by you (button of the page)")
+    if buttons.get("offline"):
+        print("              disconnected by you (button of the page), readings waiting: %s" % buttons.get("waiting"))
 '
 }
 

@@ -837,11 +837,93 @@ class TestNoReadingLost(TmpDirCase):
                    {"readings": {("GW01", "AGRI_002", s) for s in (10, 11, 5000, 5001)}}]   # 5000: restarted
         self.assertEqual(check_batches.missing_readings(entries), [("GW01", "AGRI_001", 1, [4])])
 
+    def test_check_knows_a_short_restart_from_a_loss(self):
+        """Two runs in one outbox (sites.sh used the folder again): numbers from the clock jump by less than
+        RESTART_JUMP, but by far more than the time between the readings allows."""
+        def entry(points):
+            return {"readings": {("GW01", "AGRI_001", n) for n, _ in points},
+                    "times": {("GW01", "AGRI_001", n): ts for n, ts in points}}
+        first_run = [(100 + i, 1000 + 2 * i) for i in range(20)]                # a reading every 2 s
+        restart = [(400 + i, 1070 + 2 * i) for i in range(20)]                  # 281 numbers on, 32 s later
+        self.assertEqual(check_batches.missing_readings([entry(first_run), entry(restart)]), [])
+        lost = [(119 + 40 + i, 1038 + 80 + 2 * i) for i in range(20)]           # 40 numbers on, 80 s later: lost
+        self.assertEqual(check_batches.missing_readings([entry(first_run), entry(lost)]),
+                         [("GW01", "AGRI_001", 39, [120, 121, 122, 123, 124])])
+
 
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+class TestSensorPause(TmpDirCase):
+    """--pause-file (the page's "Stop sensors"): no readings while the file exists, and no number is used up."""
+
+    def test_pause_follows_the_file(self):
+        path = os.path.join(self.dir, "stopped")
+        pause = sensor.Pause(path)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertFalse(pause.on())
+            open(path, "w").close()
+            self.assertTrue(pause.on())
+            self.assertTrue(pause.on())
+            os.remove(path)
+            self.assertFalse(pause.on())
+            self.assertFalse(sensor.Pause(None).on())
+        self.assertEqual([line.split()[1] for line in err.getvalue().splitlines()], ["stopped", "resumed:"])
+
+    def test_waiting_readings_still_go_out_while_stopped(self):
+        port = free_port()
+        sink = sensor.Sink("127.0.0.1", port, False)
+        sink.send(json.dumps(reading()))                  # no gateway yet: it waits
+        with socket.socket() as listener:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", port))
+            listener.listen()
+            listener.settimeout(5)
+            sink.next_connect = 0.0
+            sink.idle()
+            conn = listener.accept()[0]
+            with conn:
+                self.assertIn(b"AGRI_001", conn.recv(4096))
+        sink.finish(0)
+
+    def test_idle_prints_nothing_in_a_dry_run(self):
+        sink = sensor.Sink("127.0.0.1", free_port(), True)
+        sink.idle()
+        self.assertIsNone(sink.sock)
+
+    def test_a_stopped_sensor_goes_on_with_the_next_number(self):
+        path = os.path.join(self.dir, "stopped")
+        open(path, "w").close()                           # stopped from the start
+        proc = subprocess.Popen([sys.executable, os.path.join(HERE, "sensor.py"), "--sensors", "2", "--interval", "0.1",
+                                 "--duration", "3", "--stdout", "--seq-start", "100", "--pause-file", path],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            time.sleep(1.0)
+            os.remove(path)                               # resume ...
+            time.sleep(0.6)
+            open(path, "w").close()                       # ... stop again ...
+            time.sleep(0.6)
+            os.remove(path)                               # ... and resume
+            out, err = proc.communicate(timeout=30)
+        finally:
+            proc.kill()
+        readings = [json.loads(line) for line in out.splitlines()]
+        for name in ("AGRI_001", "AGRI_002"):
+            numbers = [r["seq"] for r in readings if r["sensor_id"] == name]
+            self.assertEqual(numbers, list(range(100, 100 + len(numbers))), err)      # no hole
+            self.assertTrue(3 <= len(numbers) < 22, "%d readings in 3 s with about 1.6 s stopped" % len(numbers))
+        times = sorted(r["ts"] for r in readings)
+        self.assertGreaterEqual(len(times), 6)
+        self.assertEqual(err.count("sensor: stopped"), 2, err)
+
+    def test_the_programs_have_the_options(self):
+        for program, option in (("sensor.py", "--pause-file"), ("gateway.py", "--offline-file")):
+            done = subprocess.run([sys.executable, os.path.join(HERE, program), "--help"],
+                                  capture_output=True, text=True, timeout=30)
+            self.assertIn(option, done.stdout)
 
 
 class TestEndToEnd(TmpDirCase):

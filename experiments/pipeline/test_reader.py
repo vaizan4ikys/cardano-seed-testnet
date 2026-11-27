@@ -759,6 +759,31 @@ class SiteStateTest(unittest.TestCase):
         self.assertEqual((sol["sensors"], sol["sensors_live"]), (2, 1))
         self.assertEqual((sol["status"], sol["issues"]), ("issue", ["SOL_002 (power) sends no data for 95 s"]))
 
+    def test_silence_on_purpose_is_no_issue(self):
+        """expected_silent (a button of the page): no "no data" issues; every other problem stays."""
+        rd = self.make(registry=FakeRegistry([ADDR_A]))
+        self.kupo.add(4990, "t1", vineyard_obj())
+        self.kupo.add(4991, "t2", solar_obj(other_rows=[[0, 2600, 1]]), owner=ADDR_B)
+        self.poll(rd)
+        self.clock.t += 200                                        # silent, and no new batch for too long
+        state = rd.state(expected_silent={"AGR-MEN-01", "ENE-LUG-01"})
+        vin, sol = self.row(state, "AGR-MEN-01"), self.row(state, "ENE-LUG-01")
+        self.assertEqual((vin["status"], vin["issues"], vin["sensors_live"]), ("active", [], 0))
+        self.assertEqual(sol["issues"], ["not on the approved list", "SOL_002 (power) out of range: 260.0 kW"])
+        self.assertTrue(self.row(rd.state(), "AGR-MEN-01")["issues"])          # without it they are listed
+
+    def test_sequence_numbers_of_a_site(self):
+        self.kupo.add(4990, "t1", vineyard_obj(rows=[[0, 345, 7], [1, 346, 8]]))
+        self.kupo.add(4991, "t2", vineyard_obj(2, rows=[[2, 345, 10]]))
+        self.kupo.add(4992, "t3", solar_obj(), owner=ADDR_B)
+        self.poll()
+        self.assertEqual(self.rd.sequence_numbers("AGR-MEN-01"), {"VIN_001": {7, 8, 10}})
+        self.assertEqual(self.rd.sequence_numbers("nobody"), {})
+        self.kupo.remove("t2")                                     # rolled back: its number is not on the chain
+        self.kupo.checkpoint = 5001
+        self.poll()
+        self.assertEqual(self.rd.sequence_numbers("AGR-MEN-01"), {"VIN_001": {7, 8}})
+
     def test_out_of_range_latest_value(self):
         self.kupo.add(4990, "t1", solar_obj(1, other_rows=[[0, 2600, 1]]), owner=ADDR_B)
         sol = self.row(self.poll(), "ENE-LUG-01")

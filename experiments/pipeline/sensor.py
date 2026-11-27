@@ -33,6 +33,10 @@ What is kept (in memory only, unless --queue-file is given):
     readings first, in their order. After a crash a reading may be sent twice; the gateway answers "dup".
     A last line cut by a crash is skipped. A destroyed sensor machine takes the file with it.
 
+Stopped (--pause-file PATH): while that file exists the sensors make no readings, as if they had failed. No sequence
+number is used up, so nothing is missing afterwards. Readings made before still go to the gateway. When the file is
+gone the sensors go on. The page's "Stop sensors" button writes and removes the file (control.py, demo/sites.sh).
+
 Line format: {"sensor_id":"AGRI_001","seq":7,"ts":1760000000,"kind":"temperature","value":2450,"scale":100}
 Values are integers: 2450 with scale 100 means 24.50.
 """
@@ -251,6 +255,12 @@ class Sink:
             self.file_error_logged = True
             print("sensor: cannot use the queue file %s: %s" % (self.queue_file, error), file=sys.stderr)
 
+    def idle(self) -> None:
+        """No new reading now (the sensors are stopped): still send what waits and keep the queue file up to date."""
+        if not self.to_stdout:
+            self.save_queue_file()
+            self.pump()
+
     def pump(self) -> None:
         """Connect if needed (at most once per RECONNECT_AFTER seconds), then send the lines that were not sent on
         this connection yet. Never waits long: while the gateway cannot be reached the lines just wait."""
@@ -348,6 +358,23 @@ class Sink:
         return unconfirmed
 
 
+class Pause:
+    """The stop switch of the sensors: they are stopped while the pause file exists (no file name: never)."""
+
+    def __init__(self, path: Optional[str]):
+        self.path = path
+        self.was_on = False
+
+    def on(self) -> bool:
+        """True while the pause file exists. Says on stderr when that starts and when it ends."""
+        now = bool(self.path) and os.path.exists(self.path)
+        if now != self.was_on:
+            self.was_on = now
+            print("sensor: stopped (%s exists): no new readings" % self.path if now
+                  else "sensor: resumed: new readings again", file=sys.stderr, flush=True)
+        return now
+
+
 def parse_prefix(text: str) -> str:
     """Argparse type of --prefix: the sensor ids made from it (PREFIX_001 ...) must be valid ids."""
     if not text or not layout.valid_id("%s_%03d" % (text, 999)):
@@ -401,12 +428,15 @@ def main() -> None:
     ap.add_argument("--queue-file", default=None,
                     help="also keep the waiting readings in this file; they are sent after a restart of the sensor "
                          "(default: memory only)")
+    ap.add_argument("--pause-file", default=None, metavar="PATH",
+                    help="while this file exists the sensors are stopped and make no readings (default: never)")
     ap.add_argument("--stdout", action="store_true", help="print the lines instead of sending them")
     a = ap.parse_args()
 
     rng = random.Random(a.seed)
     sensors = make_sensors(a.sensors, a.prefix, a.kinds, a.first_id, rng, a.outlier_pct, a.seq_start)
     sink = Sink(a.host, a.port, a.stdout, a.queue_max, a.queue_file)
+    pause = Pause(a.pause_file)
 
     def on_sigterm(*_):                     # SIGTERM ends the run like Ctrl-C (the last readings are delivered)
         raise KeyboardInterrupt
@@ -426,7 +456,10 @@ def main() -> None:
             s = sensors[i]
             if s.sensor_id == a.silent_sensor and due - start >= a.silent_after:
                 continue                        # silent: send nothing, never schedule again
-            sink.send(json.dumps(s.reading(due), separators=(",", ":")))
+            if pause.on():          # stopped: no reading is made, so no sequence number is used up
+                sink.idle()
+            else:
+                sink.send(json.dumps(s.reading(due), separators=(",", ":")))
             nxt = due + a.interval * (1 + rng.uniform(-a.jitter, a.jitter))
             heapq.heappush(heap, (nxt, i))
     except KeyboardInterrupt:

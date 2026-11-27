@@ -10,10 +10,14 @@
                   GET /api/check?txid=...  one record twice, both read now: the gateway's copy on this machine and
                   the blockchain (record_check.py),
                   POST /api/demo  the demo script tells the page which step of the live demo is running
+                  POST /api/control  a button of the page: stop or resume the sensors of a site, disconnect it from
+                  the blockchain or reconnect it (control.py; only with --control-dir)
 
 Runs on the chain VM (seedvm). Reads: page.html, gateways.json or sites.json (gateway id -> wallet address, and for a
 site its name, region and sector; --gateways-file), Kupo over HTTP, the node
-tip through `docker exec`, and for /api/check the batch files in the folders of --copy-dir. Writes nothing.
+tip through `docker exec`, and for /api/check the batch files in the folders of --copy-dir. With --control-dir it
+also reads the outboxes of --site-outbox (how many readings wait at a gateway) and writes one thing: the flag files
+of the buttons in the control folder. Without it, it writes nothing.
 Environment: KUPO_URL = default of --kupo.
 
   python3 server.py                          # on seedvm: Kupo at http://10.150.0.71:1442, page on 127.0.0.1:8080
@@ -33,8 +37,9 @@ import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, List, Sequence, Type
+from typing import Any, Dict, List, Sequence, Tuple, Type
 
+import control
 import reader
 import record_check
 import sensor_stats
@@ -47,6 +52,10 @@ WALLET_POLL_S = 15.0                                   # seconds between reads o
 DEMO_TABS = ("", "sensors", "trust", "details")        # the tabs a demo step may switch the page to
 DEMO_STATES = ("running", "done", "finished", "off")   # off = no demo strip on the page
 DEMO_MAX_BODY = 4096                                   # bytes: a status is a few short texts
+CONTROL_HEADER = "X-CyberTel-Control"                  # POST /api/control needs this header with the value "1". A page
+                                                       # of another web site cannot send it: the browser asks the
+                                                       # server first, and this server does not allow it
+CONTROL_MAX_BODY = 256                                 # bytes: a site id and an action
 
 
 class DemoStatus:
@@ -119,11 +128,35 @@ def check_answer(rd: reader.Reader, query: Dict[str, List[str]], copy_dirs: Sequ
     return record_check.check_record(txid, copy_dirs, rd.kupo, rd.batch_hash(txid))
 
 
-def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = None,
-                 copy_dirs: Sequence[str] = ()) -> Type[BaseHTTPRequestHandler]:
+def state_answer(rd: reader.Reader, demo: DemoStatus, controls: control.Controls | None) -> Dict[str, Any]:
+    """The answer of /api/state: the reader's state and the demo status. With the buttons, the row of every site that
+    may be controlled also has "control" (control.Controls.report), and a site that is without data because of a
+    button gets no "no data" issues."""
+    reports = controls.reports() if controls else {}
+    state = rd.state(expected_silent={site for site, report in reports.items() if control.is_quiet(report)})
+    state["demo"] = demo.get()
+    for row in state["gateways"]:
+        if row["name"] in reports:
+            row["control"] = reports[row["name"]]
+    return state
+
+
+def control_answer(controls: control.Controls, body: bytes) -> Dict[str, Any]:
+    """Do what the body of a POST /api/control says ({"site": id, "action": one of control.ACTIONS}) and answer with
+    the site's new report. Raises ValueError for a bad body and OSError when the flag file cannot be changed."""
+    wanted = json.loads(body)
+    if not isinstance(wanted, dict):
+        raise ValueError("send an object with site and action")
+    controls.apply(wanted.get("site"), wanted.get("action"))
+    return {"site": wanted["site"], "control": controls.report(wanted["site"])}
+
+
+def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = None, copy_dirs: Sequence[str] = (),
+                 controls: control.Controls | None = None) -> Type[BaseHTTPRequestHandler]:
     """HTTP handler class serving GET / (page), /api/state (JSON for the page), /api/history (graphs and statistics),
-    /api/check (one record: copy and chain), /health (short status) and POST /api/demo (the step of the live demo; a
-    new, empty DemoStatus when none is given). copy_dirs = folders (wildcards allowed) with the gateways' batch files."""
+    /api/check (one record: copy and chain), /health (short status), POST /api/demo (the step of the live demo; a
+    new, empty DemoStatus when none is given) and POST /api/control (the buttons; "not found" when controls is None).
+    copy_dirs = folders (wildcards allowed) with the gateways' batch files."""
     demo = demo or DemoStatus()
     class Handler(BaseHTTPRequestHandler):
         server_version = "sensorpage"
@@ -157,9 +190,7 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
                 except OSError:
                     self._send(500, b"page.html not found", "text/plain")
             elif path == "/api/state":
-                state = rd.state()
-                state["demo"] = demo.get()
-                self._send_json(state)
+                self._send_json(state_answer(rd, demo, controls))
             elif path == "/api/history":
                 self._send_answer(lambda query: history_answer(rd, query))
             elif path == "/api/check":
@@ -173,29 +204,67 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
             else:
                 self._send(404, b"not found", "text/plain")
 
-        def do_POST(self):
-            # only /api/demo; the server listens on 127.0.0.1, so only this machine (or an ssh tunnel) can post
-            if self.path.split("?")[0] != "/api/demo":
-                self._send(404, b"not found", "text/plain")
-                return
+        def _body(self, limit):
+            """The body of a POST, or None (an error is sent) when it is missing or longer than limit bytes."""
             try:
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = 0
-            if not 0 < length <= DEMO_MAX_BODY:
+            if not 0 < length <= limit:
                 self._send(400, b"body missing or too long", "text/plain")
+                return None
+            return self.rfile.read(length)
+
+        def do_POST(self):
+            # the server listens on 127.0.0.1, so only this machine (or an ssh tunnel) can post
+            path = self.path.split("?")[0]
+            if path == "/api/demo":
+                self._post_demo()
+            elif path == "/api/control" and controls:
+                self._post_control()
+            else:
+                self._send(404, b"not found", "text/plain")
+
+        def _post_demo(self):
+            body = self._body(DEMO_MAX_BODY)
+            if body is None:
                 return
             try:
-                demo.set(json.loads(self.rfile.read(length)))
+                demo.set(json.loads(body))
             except (ValueError, TypeError, AttributeError) as err:     # bad JSON or a bad field
                 self._send(400, ("bad demo status: %s" % err).encode(), "text/plain")
                 return
             self._send(200, b"ok", "text/plain")
 
+        def _post_control(self):
+            if self.headers.get(CONTROL_HEADER) != "1":
+                self._send(403, ("the header %s is missing" % CONTROL_HEADER).encode(), "text/plain")
+                return
+            body = self._body(CONTROL_MAX_BODY)
+            if body is None:
+                return
+            try:
+                answer = control_answer(controls, body)
+            except (ValueError, RecursionError) as err:
+                self._send(400, ("bad request: %s" % err).encode(), "text/plain")
+                return
+            except OSError as err:
+                self._send(500, ("the flag file could not be changed: %s" % err).encode(), "text/plain")
+                return
+            self._send_json(answer)
+
         def log_message(self, fmt, *args):      # no line per request
             pass
 
     return Handler
+
+
+def parse_site_outbox(text: str) -> Tuple[str, str]:
+    """Argparse type of --site-outbox: "ID=FOLDER" -> (ID, FOLDER)."""
+    site, sign, folder = text.partition("=")
+    if not (site and sign and folder):
+        raise argparse.ArgumentTypeError("write it as ID=FOLDER, not %r" % text)
+    return site, folder
 
 
 def main() -> None:
@@ -232,6 +301,13 @@ def main() -> None:
                     help="folder with the batch files a gateway on this machine wrote (its outbox), for \"Check\" on the "
                          "page; wildcards allowed (quote them); may be given more than once. Only files in these "
                          "folders are read")
+    ap.add_argument("--control-dir", default=None, metavar="FOLDER",
+                    help="folder for the flag files of the page's buttons (stop sensors, disconnect), the one that "
+                         "sensor.py --pause-file and gateway.py --offline-file look into; without it the page has no "
+                         "buttons")
+    ap.add_argument("--site-outbox", action="append", default=[], type=parse_site_outbox, metavar="ID=FOLDER",
+                    help="outbox of the gateway of a site, so the page can say how many readings wait there; may be "
+                         "given more than once (only used with --control-dir)")
     ap.add_argument("--page", default=os.path.join(HERE, "page.html"))
     a = ap.parse_args()
     if a.poll < 1 or a.tip_interval < 1:
@@ -262,7 +338,10 @@ def main() -> None:
     for t in threads:
         t.start()
     print("copies for Check: %s" % (", ".join(a.copy_dir) or "none (no --copy-dir)"), flush=True)
-    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(rd, a.page, DemoStatus(), a.copy_dir))
+    controls = (control.Controls(a.control_dir, gateways, dict(a.site_outbox), rd.sequence_numbers)
+                if a.control_dir else None)
+    print("buttons: %s" % ("flag files in %s" % a.control_dir if controls else "none (no --control-dir)"), flush=True)
+    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(rd, a.page, DemoStatus(), a.copy_dir, controls))
     httpd.daemon_threads = True
 
     def shutdown(signum, frame):        # httpd.shutdown() blocks, so it runs in its own thread

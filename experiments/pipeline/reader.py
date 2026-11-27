@@ -43,7 +43,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple
 
 import kupo_reader
 import layout
@@ -934,9 +934,11 @@ class Reader:
             "status": self._batch_status(rec), "estimate": rec["estimate"], "reorgs": rec["reorgs"],
             "seen_age": round(now - rec["seen_at"], 1), "warnings": self._warnings(rec)}
 
-    def state(self, max_batches: int = 100, max_points: int = 200) -> Dict[str, Any]:
+    def state(self, max_batches: int = 100, max_points: int = 200,
+              expected_silent: Collection[str] = ()) -> Dict[str, Any]:
         """Everything the page shows, as plain data: the answer of /api/state.
-        max_batches = newest batches listed, max_points = newest points per sensor."""
+        max_batches = newest batches listed, max_points = newest points per sensor, expected_silent = ids of gateways
+        that are without data on purpose (a button of the page): that is not listed as a problem of theirs."""
         with self.lock:
             now = self.clock()
             tip = dict(self.tip) if self.tip else None
@@ -969,7 +971,7 @@ class Reader:
                 if len(batches) < max_batches:
                     batches.append(self._batch_row(rec, self._depth(rec), now))
             sensors, sensors_of = self._sensor_rows(now, max_points)
-            gws = self._gateway_rows(per_gw, sensors_of, now)
+            gws = self._gateway_rows(per_gw, sensors_of, now, expected_silent)
             ks = dict(self.kupo_state)
             ks["url"] = self.kupo_url
             ks["last_ok_age"] = None if ks["last_ok"] is None else round(now - ks["last_ok"], 1)
@@ -998,19 +1000,20 @@ class Reader:
         return rows, rows_of
 
     def _gateway_rows(self, per_gw: Dict[str, Dict[str, Any]], sensors_of: Dict[str, List[Dict[str, Any]]],
-                      now: float) -> List[Dict[str, Any]]:
+                      now: float, expected_silent: Collection[str] = ()) -> List[Dict[str, Any]]:
         """One row per gateway: the gateways of the file first (file order), then signers that are not in the file.
         per_gw = totals per signer address (entries are taken out of it as they are used)."""
         rows = []
         for name, site in self.gateways.items():
             addr = site["address"]
-            rows.append(self._gateway_row(name, addr, per_gw.pop(addr, None), now, sensors_of.get(addr, [])))
+            rows.append(self._gateway_row(name, addr, per_gw.pop(addr, None), now, sensors_of.get(addr, []),
+                                          name in expected_silent))
         for addr, totals in per_gw.items():
             rows.append(self._gateway_row(None, addr, totals, now, sensors_of.get(addr, [])))
         return rows
 
     def _gateway_row(self, name: Optional[str], addr: str, g: Optional[Dict[str, Any]], now: float,
-                     sensors: List[Dict[str, Any]]) -> Dict[str, Any]:
+                     sensors: List[Dict[str, Any]], quiet: bool = False) -> Dict[str, Any]:
         """One gateway as the page shows it; g = its totals (None if it has sent no batch), sensors = the sensor
         rows of this gateway. "name" is the gateway id; "site", "region" and "sector" come from the site file;
         "wallet" is the wallet_report of its address (None when it is not known)."""
@@ -1023,14 +1026,15 @@ class Reader:
                "site": site.get("name"), "region": site.get("region"), "sector": site.get("sector"),
                "sensors": len(sensors), "sensors_live": sum(1 for s in sensors if not s["silent"]),
                "wallet": self.wallets.info(addr) if self.wallets else None}
-        row["issues"] = self._gateway_issues(row, sensors)
+        row["issues"] = self._gateway_issues(row, sensors, quiet)
         row["status"] = self._gateway_status(row)
         return row
 
-    def _gateway_issues(self, row: Dict[str, Any], sensors: List[Dict[str, Any]]) -> List[str]:
+    def _gateway_issues(self, row: Dict[str, Any], sensors: List[Dict[str, Any]], quiet: bool = False) -> List[str]:
         """Short plain-English texts, one per problem of a gateway, most important first: an empty wallet (a wallet
         that is only low is no problem yet: the page shows it from row["wallet"]), not on the approved list, no new
-        batch for a long time, a silent sensor, a latest value out of range."""
+        batch for a long time, a silent sensor, a latest value out of range. quiet = the gateway is without data on
+        purpose: the two "no data" problems are left out."""
         issues = []
         wallet = row.get("wallet")
         if wallet and wallet["state"] == "empty":
@@ -1038,10 +1042,10 @@ class Reader:
         if row["approved"] is False:
             issues.append("not on the approved list")
         age = row["last_batch_age"]
-        if age is not None and age > SILENT_BATCH_FACTOR * self.silent_after:
+        if not quiet and age is not None and age > SILENT_BATCH_FACTOR * self.silent_after:
             issues.append("no new batch for %d s" % age)
         for s in sensors:
-            if s["silent"]:
+            if s["silent"] and not quiet:
                 issues.append("%s (%s) sends no data for %d s" % (s["sensor"], s["kind"], s["seen_age"]))
         for s in sensors:
             if s["out_of_range"]:
@@ -1095,6 +1099,17 @@ class Reader:
         with self.lock:
             rec = self.batches.get(txid)
             return rec["hash"] if rec else None
+
+    def sequence_numbers(self, gateway: str) -> Dict[str, Set[int]]:
+        """{sensor id: its sequence numbers on the chain} for the sensors whose newest batch was signed by this listed
+        gateway; batches that were rolled back do not count."""
+        address = (self.gateways.get(gateway) or {}).get("address")
+        numbers: Dict[str, Set[int]] = {}
+        with self.lock:
+            for (sensor, _), s in self._sensor_table().items():
+                if s["signer"] == address:
+                    numbers.setdefault(sensor, set()).update(point[1] for point in s["points"])
+        return numbers
 
     def series(self, keys: List[Tuple[str, str]]) -> Tuple[List[Dict[str, Any]], Optional[int]]:
         """(series, newest) for the history graphs. series = for every (sensor, kind) of `keys` that is shown: sensor,

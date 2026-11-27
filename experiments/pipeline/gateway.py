@@ -8,6 +8,12 @@ reading per line; the gateway checks them (layout.py), drops duplicates, writes 
   python3 gateway.py --submit command --submit-command "./submit.sh {file} {hash}" --kupo http://10.150.0.71:1442
   python3 gateway.py --help          all options with their defaults
 
+Disconnected (--offline-file PATH): while that file exists the gateway behaves as if its network were gone. Readings
+come in and are written as batches as always, but no batch is submitted and the chain is not asked about the settling
+ones. Nothing is given up: no try is counted (--max-tries) and nothing goes to dead/. A submit that already runs when
+the file appears is finished. When the file is gone the waiting batches are sent, oldest first, within --retry
+seconds. The page's "Disconnect" button writes and removes the file (control.py, demo/sites.sh).
+
 No reading is given up on the way (only the contract can refuse a batch, see dead/):
   * The gateway answers every reading line with one line, sent only when the reading is safe on disk: "ok" (stored),
     "dup" (stored before: the sensor sent it again) or "bad" (not a valid reading, never stored). The sensor keeps a
@@ -174,19 +180,22 @@ class Gateway:
 
     B = readings per batch, T = seconds the oldest reading may wait. Thread safety: self.lock protects the
     reading buffer and the counters, self.send_lock makes sure only one thread submits at a time.
-    view = a confirm.ChainView (or None: submitted batches are then not followed to "final")."""
+    view = a confirm.ChainView (or None: submitted batches are then not followed to "final").
+    offline_file = while this file exists, nothing is sent to the chain or asked from it (see disconnected)."""
 
     def __init__(self, outbox: str, B: int, T: float, submit: Submit, gateway_id: str = "GW01",
                  clock: Callable[[], float] = time.monotonic, log: Callable[[str], None] = default_log,
                  tx_reserve: int = layout.TX_RESERVE, max_tries: int = 0,
                  view: Optional[confirm.ChainView] = None, final_blocks: int = FINAL_BLOCKS,
-                 missing_grace: float = MISSING_GRACE):
+                 missing_grace: float = MISSING_GRACE, offline_file: Optional[str] = None):
         if not layout.valid_id(gateway_id):
             raise ValueError("bad gateway id (use A-Z a-z 0-9 _ . -, 1-32 characters, not starting with 0x)")
         self.outbox, self.B, self.T, self.submit = outbox, B, T, submit
         self.gateway_id, self.clock, self.log = gateway_id, clock, log
         self.tx_reserve, self.max_tries = tx_reserve, max_tries
         self.view, self.final_blocks, self.missing_grace = view, final_blocks, missing_grace
+        self.offline_file = offline_file
+        self.was_offline = False          # the last answer of disconnected (a change is logged once)
         self.missing_since = {}           # txid -> time (self.clock) when it was first missing in Kupo
         self.view_problem = None          # why the last look at the chain failed (logged once)
         os.makedirs(outbox, exist_ok=True)
@@ -396,6 +405,16 @@ class Gateway:
         self.wake.set()
 
     # sending ----------------------------------------------------------
+    def disconnected(self) -> bool:
+        """True while the offline file exists (the "Disconnect" button of the page): nothing may go to the chain or be
+        asked from it. Logs once when that starts and once when it ends."""
+        offline = bool(self.offline_file) and os.path.exists(self.offline_file)
+        if offline != self.was_offline:
+            self.was_offline = offline
+            self.log("disconnected (%s exists): the batches wait here until it is removed" % self.offline_file
+                     if offline else "connected again: sending the batches that waited")
+        return offline
+
     def _status(self, path: str) -> Tuple[str, int]:
         """(word, failed tries so far) from the status file: word is "sent", "settling", "final" or "pending"
         (also when there is no status file). The file holds one of "pending", "pending <tries>", "sent",
@@ -498,12 +517,14 @@ class Gateway:
     def send_pending(self) -> bool:
         """Submit pending batches, oldest first (a resend is a pending batch too). A failure stops the run (retry
         later, keeps the order). With max_tries 0 (the default) a batch is tried until it works; with max_tries N
-        a batch that has failed N times goes to dead/ and the next batches are tried. Returns True when nothing is
-        left pending."""
+        a batch that has failed N times goes to dead/ and the next batches are tried. While disconnected nothing is
+        submitted and nothing counts as a failure. Returns True when nothing is left pending."""
         with self.send_lock:
             for p in self.pending_files():
                 if self.stop_by is not None and self.clock() >= self.stop_by:
                     return False                        # stopping: the rest is sent at the next start
+                if self.disconnected():
+                    return False
                 with open(p, "rb") as f:
                     h = layout.batch_hash(f.read())
                 if h not in os.path.basename(p):
@@ -515,6 +536,8 @@ class Gateway:
                 except Exception as e:
                     self.log("submit error: %s" % e)
                     ok = False
+                if (not ok or ok == "refused") and self.disconnected():
+                    return False                # the network went away during this try: it does not count
                 if ok == "refused":
                     self._dead_letter(p, self._status(p)[1] + 1, "was refused" + again)
                     continue
@@ -543,7 +566,12 @@ class Gateway:
         """One round: look at every settling batch (oldest first) in Kupo. In a block: count its depth, final at
         final_blocks. Missing for longer than missing_grace: mark it for a resend (the sender thread sends it).
         Does nothing without a chain view. When Kupo or the node cannot be asked, nothing is concluded (a Kupo
-        problem is not a replaced block). This never submits anything, so it never holds up the sender."""
+        problem is not a replaced block). This never submits anything, so it never holds up the sender.
+        While disconnected nothing is asked, and the time a transaction was missing is forgotten: after the
+        reconnect it gets its full missing_grace again."""
+        if self.disconnected():
+            self.missing_since.clear()
+            return
         files = self.settling_files() if self.view else []
         if not files:
             return
@@ -722,6 +750,9 @@ def main() -> None:
     ap.add_argument("--max-tries", type=int, default=0,
                     help="failed submits before a batch goes to dead/; 0 = never: try until it works")
     ap.add_argument("--retry", type=float, default=10.0, help="seconds between resends of pending batches")
+    ap.add_argument("--offline-file", default=None, metavar="PATH",
+                    help="while this file exists the gateway is disconnected: it keeps the batches and sends nothing "
+                         "to the chain (default: never)")
     ap.add_argument("--kupo", default=os.environ.get("KUPO_URL"),
                     help="URL of Kupo, e.g. http://10.150.0.71:1442 (default: $KUPO_URL). With it, every submitted "
                          "batch is kept until its transaction is final and is sent again if it vanishes; "
@@ -749,7 +780,7 @@ def main() -> None:
         view = confirm.ChainView(reader.KupoClient(a.kupo), reader.DockerTip(a.container, a.magic))
     gw = Gateway(a.outbox, a.B, a.T, make_submit(a.submit, a.submit_command), a.gateway_id,
                  tx_reserve=a.tx_reserve, max_tries=a.max_tries, view=view, final_blocks=a.final_blocks,
-                 missing_grace=a.missing_grace)
+                 missing_grace=a.missing_grace, offline_file=a.offline_file)
     if a.submit == "command" and not view:
         gw.log("WARNING no --kupo: batches are not followed until they are final (a replaced block loses them)")
     srv = Server((a.listen_host, a.listen_port), Handler)

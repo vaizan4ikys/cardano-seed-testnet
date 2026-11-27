@@ -14,7 +14,9 @@ Every batch file of the outbox ends in exactly one group:
 Also checked: every reading of every sensor is in a batch file. Sensors number their readings 1, 2, 3, ... (from their
 --seq-start); a number missing between two numbers of the same sensor run means that reading never got into a batch
 (lost between the sensor and the gateway). A jump of RESTART_JUMP or more is a sensor restarted with a new
---seq-start, not a loss. (Readings lost after the last one in a batch are not seen here; sensor.py prints them as
+--seq-start, not a loss. So is a smaller jump that is far larger than the time between the two readings allows (the
+rule of the page's statistics, sensor_stats.py): one outbox holds several runs when demo/sites.sh used the folder of
+the last run again. (Readings lost after the last one in a batch are not seen here; sensor.py prints them as
 "not confirmed".)
 Also counted: batches that are on the chain TWICE (in two different transactions). That must never happen (p1-batch.sh
 does not build a second transaction while the first one can still land); if it does, the readings are there twice and
@@ -43,6 +45,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import layout
 import reader
+import sensor_stats
 
 FINAL, SETTLING, PENDING, DEAD, LOST = "final", "settling", "pending", "dead", "LOST"
 GROUPS = (FINAL, SETTLING, PENDING, DEAD, LOST)
@@ -53,8 +56,9 @@ SHOW_MISSING = 5        # missing sequence numbers listed per sensor
 
 def read_outbox(outbox: str, gateway_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """One entry per batch file of the outbox and of outbox/dead (oldest first): name, status word, dead flag,
-    the .tx content (or None), the file's gateway id and its readings as a set of (gateway, sensor, seq).
-    A file that cannot be read or is not our layout is skipped with a warning on stderr."""
+    the .tx content (or None), the file's gateway id, its readings as a set of (gateway, sensor, seq) and "times",
+    the time stamp of each of them. A file that cannot be read or is not our layout is skipped with a warning on
+    stderr."""
     entries = []
     for folder, dead in ((outbox, False), (os.path.join(outbox, "dead"), True)):
         for path in sorted(glob.glob(os.path.join(folder, "batch-*.json"))):
@@ -71,24 +75,39 @@ def read_outbox(outbox: str, gateway_id: Optional[str] = None) -> List[Dict[str,
             entries.append({"name": name, "dead": dead, "status": (read_words(path + ".status") or ["pending"])[0],
                             "tx": read_json(path + ".tx"), "hash": layout.batch_hash(data),
                             "gateway": parsed["gateway"],
-                            "readings": {(parsed["gateway"], r["sensor"], r["seq"]) for r in parsed["readings"]}})
+                            "readings": {(parsed["gateway"], r["sensor"], r["seq"]) for r in parsed["readings"]},
+                            "times": {(parsed["gateway"], r["sensor"], r["seq"]): r["ts"]
+                                      for r in parsed["readings"]}})
     return sorted(entries, key=lambda e: e["name"])
+
+
+def restarted(times: Dict[Tuple[str, str, int], int], key: Tuple[str, str], a: int, b: int,
+              step: Optional[float]) -> bool:
+    """True when the numbers jump from a to b by more than the sensor could have measured between the two readings
+    (step = its usual seconds between two readings): it was restarted. False when the times are not known."""
+    first, second = times.get(key + (a,)), times.get(key + (b,))
+    if step is None or first is None or second is None:
+        return False
+    return b - a > (second - first) / step * sensor_stats.RESTART_FACTOR + sensor_stats.RESTART_SLACK
 
 
 def missing_readings(entries: List[Dict[str, Any]]) -> List[Tuple[str, str, int, List[int]]]:
     """Readings that never got into a batch file: per (gateway, sensor) the sequence numbers missing between two
     numbers of the same run (all batch files count, dead ones too). Rows (gateway, sensor, how many, the first
     SHOW_MISSING of them), only for sensors with something missing."""
-    seqs = {}
+    seqs, times = {}, {}
     for e in entries:
+        times.update(e.get("times", {}))
         for gateway, sensor, seq in e["readings"]:
             seqs.setdefault((gateway, sensor), set()).add(seq)
     rows = []
     for (gateway, sensor), found in sorted(seqs.items()):
         ordered = sorted(found)
         missing, count = [], 0
+        points = [(times[(gateway, sensor, n)], n, 0.0) for n in ordered if (gateway, sensor, n) in times]
+        step = sensor_stats.usual_step(points)
         for a, b in zip(ordered, ordered[1:]):
-            if 1 < b - a < RESTART_JUMP:
+            if 1 < b - a < RESTART_JUMP and not restarted(times, (gateway, sensor), a, b, step):
                 count += b - a - 1
                 missing.extend(range(a + 1, min(b, a + 1 + SHOW_MISSING)))
         if count:

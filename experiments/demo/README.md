@@ -104,6 +104,9 @@ In the repository folder on the Mac:
 5. Sets up and starts the four sites (`sites.sh`; skipped when they already run and are healthy), opens the ssh tunnel and the page in the browser.
    A gateway wallet that runs low is topped up, also when the sites already run (`sites.sh topup`; nothing is stopped).
 
+**New code while the sites run:** `start` copies it but leaves running, healthy sites alone, so the old programs go on (only the page file is new).
+Run `./experiments/demo/dashboard.sh stop` and then `start` (or `sites.sh stop` and `sites.sh start`). No batch is left behind: see step 2 below.
+
 When something goes wrong, the line that starts with `STOP:` says what to do.
 After `stop` the chain and the VM keep running, but **the chain dies if the Mac sleeps for more than about 15 minutes** (the next `start` then asks to build a new one).
 The VM file is expected at `~/Virtual Machines.localized/fourth.vmwarevm/fourth.vmx` (another one: `VMX=/path/to/file.vmx ./experiments/demo/dashboard.sh`).
@@ -139,16 +142,42 @@ Tested on 20 November 2026 on the VM in local mode (setup, start, status, stop, 
 2. **Start**: `./experiments/demo/sites.sh start`.
    It checks the chain, Kupo, the registry list, the ports and that no leader demo runs; then it starts the page server, 4 gateways and 4 groups of sensors (6, 6, 8 and 6 = 26 sensors). The number of sensors of each site is in `SITE_TABLE` at the top of `sites.sh`.
    It ends with `READY` and the address of the page. Everything keeps running. Start it 5+ minutes before the talk: batches become "final" about 5 minutes after they were written.
+   While the last run still has batches that are not final (waiting ones, or ones in a block with fewer than 60 blocks on top), its folder of outboxes is used
+   again, so those batches are sent and followed (`the last run's folder is used again: N batch(es) ...`). This happens only when the chain lists a transaction
+   of that run; after a new chain a new folder is made and the old batches stay where they are.
 3. **Open the page**: <http://127.0.0.1:8088> inside the VM. From your PC or Mac open an ssh tunnel in a second terminal window (the same as for the leader demo):
    `ssh -L 8088:127.0.0.1:8088 <user>@<vm-address>` (VirtualBox: `ssh -p 2222 -L 8088:127.0.0.1:8088 <user>@127.0.0.1`).
    In Mac mode `sites.sh start` opens the tunnel itself (`sites.sh tunnel` opens it again, `sites.sh tunnel-stop` closes it).
 4. **Look**: `./experiments/demo/sites.sh status` shows the processes, the chain tip, the last batch of each site and the state of each site on the page.
-5. **Stop**: `./experiments/demo/sites.sh stop`. The sensors stop first, then the gateways (they send their last batch), then the page server. This takes up to a minute.
+5. **Stop**: `./experiments/demo/sites.sh stop`. It first releases the page's buttons (so a disconnected gateway may send again). Then the sensors stop, then the
+   gateways (they send for about 20 s more), then the page server. This takes up to a minute. Batches that are still waiting stay on disk and are sent at the next `start`.
 
 Logs are in `/tmp/sites-logs/<server|gwC..gwF|sensorsC..sensorsF>.log`, the outboxes in `/tmp/sites-run-<time>/` (on the chain host).
 Each sensor group also keeps its waiting readings in `/tmp/sites-logs/queue-<C..F>.jsonl`. The file has the same name in every run, so readings that waited while a gateway was away are delivered after a restart.
 After `fresh.sh` (a new chain) delete these files (`rm -f /tmp/sites-logs/queue-*.jsonl`) so that no old readings are sent to the new chain.
+Everything in `/tmp` is lost when the VM restarts, waiting batches included.
 If a site does not show up: `tail -20 /tmp/sites-logs/gwC.log` (and the same for D, E, F). A leader demo that is still running blocks `start` (`./experiments/demo/demo.sh --step 6` stops it).
+
+### Show a failure: the two buttons
+
+In the view **Overview**, table **Sites**, column **Test a failure**, every site has two buttons. They work only with the sites of `sites.sh` (the leader demo has none).
+
+| button | what happens | what the page says | undo |
+|---|---|---|---|
+| **Stop sensors** | the sensors of the site fail: they make no readings. The gateway runs on | at once: "Sensors stopped by you: the site sends no data". After about 90 s its sensors are silent and show "no data" | **Resume sensors**: new readings in about 20 s. Nothing is counted as lost (no sequence number is used up while stopped) |
+| **Disconnect** | the site loses its network: sensors and gateway go on, the gateway keeps the batches and sends nothing to the chain | at once: "Disconnected: N readings waiting at the gateway"; N grows | **Reconnect**: "Reconnected: N readings waiting at the gateway, of M" counts down, then "All M readings that waited arrived on the blockchain (checked: no sequence number is missing)" for 2 minutes |
+
+* N is counted from the gateway's own files (its buffer and its unsent batch files). It is never estimated.
+* A batch that was being sent at the moment of the click still arrives: N can go down once right after **Disconnect**.
+* "All arrived" is said only after the check: none of the waiting readings is at the gateway any more, and the chain has every sequence number of every sensor from the
+  disconnect to the last waiting reading. If readings were refused by the contract, or are not on the chain after 3 minutes, the page says that instead.
+* After the reconnect the gateway sends one batch per block, oldest first, while new batches keep coming (one every 10 s). So a long disconnect takes a long time to catch
+  up. On the real chain this is not measured yet: try a short one (1 to 2 minutes) before the talk. While it catches up, the newest values on the page are old ones.
+* How it works: the server writes a file into `/tmp/sites-logs/control` (`<site id>.sensors-stopped`, `<site id>.offline`); `sensor.py --pause-file` and
+  `gateway.py --offline-file` look for it. Removing the file by hand has the same effect as the second button. `sites.sh status` names the buttons that are on.
+* The server changes something only for a `POST /api/control` with the header `X-CyberTel-Control: 1`, for a site of `sites.json`. Like the page itself it listens on
+  `127.0.0.1` only and has no login: whoever can open the page (through the ssh tunnel) can press the buttons.
+* Tested on the Mac with the real programs and a stand-in for the chain, not yet on the VM.
 
 ### Money of the gateways
 
@@ -206,14 +235,14 @@ When no demo runs the box is hidden; after `--show` it says "Live demo finished"
 | Four tiles | Sites active, Sensors live (a new reading in the last `DEMO_SILENT` seconds, for example "10 of 10"), Readings on the blockchain, Stored permanently (readings in batches that are **final**: 60 blocks deep, so nobody can change them any more; it starts to grow about 5 minutes after the first batch) |
 | Agriculture (green) | for each site: soil moisture, temperature, humidity, water use (only what the site has); a bar for each soil sensor with a dashed line at 20 %; a blue line "... needs water" for each dry sensor |
 | Energy (yellow) | solar generation and substation load as filling bars, the two batteries (charge and temperature), grid voltage and frequency with their normal band. In the leader demo (gateways GW01 and GW02, no site names) there are no energy sensors: the panel is hidden |
-| Sites | one row for each gateway: sensors live, last data, readings stored, status OK / Issue / Starting |
+| Sites | one row for each gateway: sensors live, last data, readings stored, status OK / Issue / Starting. With `sites.sh` also the buttons **Stop sensors** and **Disconnect** (see [Show a failure](#show-a-failure-the-two-buttons)); narrow windows leave out "readings stored" |
 | Latest records | the 5 newest batches on the chain: time, site, readings. Click it to open Details |
 
 In the leader demo the sites are called GW01 and GW02. The gateways on the registry list ("Approved") are shown in the view Trust.
 
 **View Sensors** (for everyone)
 
-A switch on top chooses between two views.
+A switch on top chooses between two views. It stays in sight while the view scrolls; in Compare the time range buttons are next to it and stay too.
 
 * **All sensors** (shown first): cards grouped by gateway, with "N of M sensors live". Each card is one sensor: the latest value and a small curve. A card has a
   badge only when something is wrong: **Silent** (no new reading for more than `DEMO_SILENT` seconds) or **Out of range**. **Click a card** to open it in Compare.

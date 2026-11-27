@@ -8,6 +8,8 @@
 #   remote.sh alive NAME | list | leftovers
 #   remote.sh count NAME REGEX | lines NAME REGEX [N] | deadcount DIR
 #   remote.sh ctr | tip | portfree PORT
+#   remote.sh unfinished DIR KUPO_URL      "<batches of the run folder DIR that are not final> <yes|no>"; yes = Kupo
+#                                          lists a transaction of that run, so it belongs to the chain that runs now
 # Environment: MAGIC (network magic for "tip", default 42).
 #   REMOTE_LOGDIR      log + pid folder (default /tmp/demo-logs; sites.sh uses /tmp/sites-logs)
 #   REMOTE_RUNPREFIX   run folders are <prefix>-<time> (default /tmp/demo-run; sites.sh uses /tmp/sites-run)
@@ -99,6 +101,39 @@ case "${1:-}" in
         --testnet-magic "${MAGIC:-42}" 2>/dev/null \
       | python3 -c 'import sys,json; d=json.load(sys.stdin); print(d["block"], d["slot"], d.get("syncProgress", "?"))' ;;
   portfree) if (exec 3<>/dev/tcp/127.0.0.1/"$2") 2>/dev/null; then echo busy; else echo free; fi ;;
-  *) echo "usage: remote.sh newrun|rundir|start|stop|stop-all|alive|list|leftovers|count|lines|deadcount|ctr|tip|portfree"
+  unfinished) python3 - "$2" "$3" <<'EOP'
+import glob, json, os, sys, urllib.request
+folder, kupo = sys.argv[1:3]
+LOOK_AT = 50                    # at most this many of the newest transactions are looked up
+
+
+def words(path):
+    try:
+        with open(path) as f:
+            return f.read().split()
+    except OSError:
+        return []
+
+
+# not final: batch files that are pending or settling, and a buffer with readings that are in no batch yet
+left = sum(1 for p in glob.glob(os.path.join(folder, "outbox*", "batch-*.json.status"))
+           if words(p)[:1] in (["pending"], ["settling"]))
+left += sum(1 for p in glob.glob(os.path.join(folder, "outbox*", "buffer.jsonl")) if os.path.getsize(p))
+same = "no"
+newest = sorted(glob.glob(os.path.join(folder, "outbox*", "batch-*.json.tx")), key=os.path.getmtime, reverse=True)
+for path in newest[:LOOK_AT] if left else []:
+    try:
+        with open(path) as f:
+            txid = json.load(f)["txid"]
+        with urllib.request.urlopen(kupo + "/matches/*@" + txid, timeout=10) as answer:
+            if json.load(answer):
+                same = "yes"
+                break
+    except (OSError, ValueError, KeyError, TypeError):
+        continue
+print(left, same)
+EOP
+    ;;
+  *) echo "usage: remote.sh newrun|rundir|start|stop|stop-all|alive|list|leftovers|unfinished|count|lines|deadcount|ctr|tip|portfree"
      exit 1 ;;
 esac

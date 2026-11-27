@@ -711,5 +711,101 @@ class TestCheckBatches(unittest.TestCase):
         self.assertEqual(self.groups(self.run_check())["pending"], 1)
 
 
+class TestDisconnected(FollowCase):
+    """--offline-file (the page's "Disconnect"): batches wait, nothing is asked, nothing is given up."""
+
+    def make(self, with_view=True, max_tries=2):
+        view = confirm.ChainView(self.chain, self.chain, quiet, self.clock) if with_view else None
+        self.flag = os.path.join(self.dir, "GW01.offline")
+        return gateway.Gateway(self.dir, 1, 10, self.sub, clock=self.clock, log=self.logs.append, view=view,
+                               final_blocks=K, missing_grace=60, max_tries=max_tries, offline_file=self.flag)
+
+    def disconnect(self):
+        open(self.flag, "w").close()
+
+    def reconnect(self):
+        os.remove(self.flag)
+
+    def dead(self):
+        folder = os.path.join(self.dir, "dead")
+        return os.listdir(folder) if os.path.isdir(folder) else []
+
+    def test_nothing_is_sent_and_no_try_is_used_up(self):
+        self.disconnect()
+        names = self.send_batches(3)
+        for _ in range(10):                      # far more rounds than --max-tries
+            self.assertFalse(self.gw.send_pending())
+        self.assertEqual(self.sub.calls, [])
+        self.assertEqual([self.status(n) for n in names], ["pending"] * 3)
+        self.assertEqual(self.dead(), [])
+        self.assertEqual(sum("disconnected (" in m for m in self.logs), 1, self.logs)       # said once
+
+    def test_after_the_reconnect_everything_is_sent_oldest_first(self):
+        self.disconnect()
+        for seq in range(1, 5):
+            self.gw.add_reading(reading(seq))
+        self.gw.send_pending()
+        self.reconnect()
+        self.assertTrue(self.gw.send_pending())
+        self.assertEqual([name for name, _ in self.sub.calls], sorted(name for name, _ in self.sub.calls))
+        self.assertEqual(len(self.sub.calls), 4)
+        self.assertEqual(self.gw.pending_files(), [])
+        self.assertTrue(any("connected again" in m for m in self.logs), self.logs)
+
+    def test_a_try_that_fails_as_the_network_goes_away_does_not_count(self):
+        for answer in (False, "refused"):
+            def lost(path, h):
+                self.disconnect()
+                return answer
+            self.gw.submit = lost
+            self.gw.add_reading(reading(1 if answer is False else 2))
+            self.assertFalse(self.gw.send_pending())
+            self.reconnect()
+        self.assertEqual([self.status(os.path.basename(p)) for p in self.gw.pending_files()], ["pending"] * 2)
+        self.assertEqual(self.dead(), [])
+
+    def test_the_disconnect_stops_a_run_between_two_batches(self):
+        for seq in range(1, 4):
+            self.gw.add_reading(reading(seq))
+
+        def pull_the_cable_after_this_one(path, h):
+            self.disconnect()
+            return self.sub(path, h)
+        self.gw.submit = pull_the_cable_after_this_one
+        self.assertFalse(self.gw.send_pending())
+        self.assertEqual(len(self.sub.calls), 1)        # the submit that ran was finished
+        self.assertEqual(len(self.gw.pending_files()), 2)
+
+    def test_settling_batches_are_not_judged_while_disconnected(self):
+        name = self.send_batches(1)[0]
+        self.chain.drop(self.tx(name)["txid"])           # not in the chain
+        self.gw.check_settling()
+        self.clock.t += 59                               # almost missing_grace
+        self.disconnect()
+        self.chain.down = True                           # asking would fail: nothing may be asked
+        self.clock.t += 1000
+        self.logs.clear()
+        self.gw.check_settling()
+        self.assertEqual(self.status(name), "settling")
+        self.assertEqual([m for m in self.logs if "disconnected" not in m], [])
+        self.reconnect()
+        self.chain.down = False
+        self.gw.check_settling()                         # the grace starts again
+        self.assertEqual(self.status(name), "settling")
+        self.clock.t += 61
+        self.gw.check_settling()
+        self.assertEqual(self.status(name), "pending")
+
+    def test_a_stop_while_disconnected_keeps_the_batches_for_the_next_start(self):
+        self.disconnect()
+        self.gw.add_reading(reading(1))
+        self.gw.shutdown()
+        self.assertEqual(self.sub.calls, [])
+        self.reconnect()
+        again = self.make()
+        self.assertTrue(again.send_pending())
+        self.assertEqual(len(self.sub.calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
