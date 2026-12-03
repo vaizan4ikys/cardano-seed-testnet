@@ -203,6 +203,21 @@ The server writes and removes flag files in a control folder; the programs of th
   while the readings are on their way shows nothing about them (they are still sent). A site with sensors on another machine than the server would need another
   way to carry the flags: server, gateways and sensors here share one file system.
 
+## The refill button (`refill.py`)
+
+The view Details has a balance column for the gateway wallets (ADA left for paying, read from Kupo) and a button **Refill balances**. It does what
+`../demo/sites.sh topup` does: wallets with less than 3,500 ADA are filled up to 5,000 ADA, a missing collateral coin is made.
+
+* **How:** the server runs on the chain host, so it starts `p1-topup.sh` inside pool 1's container with `docker exec -e P0_DIR=... <container> bash /tmp/p0-scripts/p1-topup.sh <magic>`,
+  the same call that `sites.sh` makes over ssh. The genesis key stays in the container; the server and the page never see it. The script is in the container
+  after `sites.sh setup` or `sites.sh topup`; if it is not, the page says so.
+* **Option:** `server.py --refill` (`sites.sh start` sets it). Without it there is no button, `refill` in `/api/state` is `null` and `POST /api/refill` answers 404.
+* **The request:** `POST /api/refill` with the header `X-CyberTel-Control: 1` (403 without). It starts a refill and answers at once with the status; a second click while one runs starts nothing.
+* **`refill` in `/api/state`:** `{"state": "idle" | "running" | "done" | "failed", "message", "lines", "finished"}`. `lines` has one text per wallet ("Vineyard: filled up
+  from 1,203 to 4,998 ADA"). The balances are read from Kupo before and after the script, and again for up to 30 s after it until the filled wallets show their new money.
+  "Balance" is the money left for paying: the 5 ADA collateral coin and the 2 ADA that each coin keeps are not counted, so a wallet filled to 5,000 ADA shows about 4,998.
+* **Tests:** `test_server.py` (`RefillTest`, `DockerRunnerTest`, `RefillEndpointTest`) with stand-ins for Kupo and the script. Not tested: a refill on a real chain.
+
 ## The gateway: from "sent" to "final"
 
 `gateway.py` writes the batch files and sends them (`--submit command`, normally `submit_contract.sh`). A batch is

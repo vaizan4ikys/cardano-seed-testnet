@@ -313,131 +313,172 @@
   .bar i { display: block; height: 100%; background: var(--accent); } .bar i.final { background: var(--ok); }
   .banner { display: none; background: var(--bad-bg); color: var(--bad); padding: 8px 20px; font-weight: 600; }
   .banner.show { display: block; } .banner.warn { background: var(--warn-bg); color: var(--warn); }
-  /* ---- Sensors view: a bar on top with the switch (and in Compare the time range); below it all sensors as cards, or
-     the comparison. The bar stays in sight while the view scrolls */
-  #tab-sensors.on { display: flex; flex-direction: column; gap: 10px; }
-  #tab-sensors.on[data-mode="compare"] { flex: 1 1 0; min-height: 470px; }
+  /* ---- Sensors, Trust and Details: larger text than the Overview, because these views are read from a distance (text
+     16 px, tables 15 px or more). The Overview keeps its own sizes. */
+  :is(#tab-sensors, #tab-trust, #tab-details) { font-size: 16px; line-height: 1.5; }
+  :is(#tab-sensors, #tab-trust, #tab-details) h2 { font-size: 22px; margin: 0 0 6px; }
+  :is(#tab-sensors, #tab-trust, #tab-details) h3 { font-size: 18px; margin: 16px 0 8px; }
+  :is(#tab-sensors, #tab-trust, #tab-details) p.sub { font-size: 16px; margin: 0 0 12px; }
+  :is(#tab-sensors, #tab-trust, #tab-details) th { font-size: 15px; text-transform: none; letter-spacing: 0; font-weight: 650; padding: 8px 10px; }
+  :is(#tab-sensors, #tab-trust, #tab-details) td { padding: 12px 10px; }
+  :is(#tab-sensors, #tab-trust, #tab-details) .mono { font-size: 15px; }
+  :is(#tab-sensors, #tab-trust, #tab-details) .small { font-size: 15px; }
+  :is(#tab-sensors, #tab-trust, #tab-details) .badge { font-size: 15px; padding: 1px 10px; }
+  :is(#tab-sensors, #tab-trust, #tab-details) section { padding: 18px 20px; }
+  /* ---- Sensors view: a bar on top with the switch (and the time range, in Compare and for one sensor); below it
+     every site as its own block of cards, or the comparison. The bar stays in sight while the view scrolls */
+  #tab-sensors.on { display: flex; flex-direction: column; gap: 12px; }
+  #tab-sensors.on[data-mode="compare"] { flex: 1 1 0; min-height: 520px; }
   #tab-sensors[data-mode="all"] #s-compare, #tab-sensors[data-mode="compare"] #s-all { display: none; }
   .s-bar { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 6px 14px; flex: none; padding: 1px 0; background: var(--bg); }
-  .seg.s-mode button { font-size: 15px; padding: 7px 24px; }
-  .s-bar #s-ranges button { padding: 8px 16px; }
-  #tab-sensors[data-mode="all"] #s-ranges { display: none; }
-  .gh { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; margin: 6px 0 8px; }
-  .gh b { font-size: 15px; }
-  /* the cards of all gateways share the same column edges: 6, 3, 2 or 1 columns, by the width of #groups (never 4, 5
-     or 7, so a group of 6 sensors never leaves one card alone) */
+  .seg.s-mode button { font-size: 17px; padding: 8px 26px; }
+  .s-bar #s-ranges button { font-size: 16px; padding: 9px 18px; }
+  #tab-sensors[data-mode="all"][data-one="no"] #s-ranges { display: none; }
+  /* a site: its own block, with a coloured top edge like the Overview panels, a header and its cards */
+  .site-block { --sector: var(--other); --tint: var(--other-tint); background: var(--tint); border: 1px solid var(--line);
+                border-top: 5px solid var(--sector); border-radius: 10px; padding: 14px 18px 6px; margin-bottom: 22px; }
+  .site-block.agri, .pick-group.agri { --sector: var(--agri); --tint: var(--agri-tint); }
+  .site-block.energy, .pick-group.energy { --sector: var(--energy); --tint: var(--energy-tint); }
+  .site-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; margin-bottom: 12px; }
+  .site-head h2 { margin: 0; }
+  .site-head .where, .site-head .live { color: var(--muted); }
+  .site-head .live { margin-left: auto; }
+  /* the cards of a site: 6, 3, 2 or 1 columns by the width of #groups (never 4, 5 or 7, so a site of 6 sensors never
+     leaves one card alone) */
   #groups { container-type: inline-size; }
-  .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 14px; }
-  @container (min-width: 440px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  @container (min-width: 660px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-  @container (min-width: 950px) { .cards { grid-template-columns: repeat(6, minmax(0, 1fr)); } }     /* cards from 150 px */
-  .card { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px 8px; cursor: pointer; background: var(--panel); }
+  .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 16px; }
+  @container (min-width: 480px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @container (min-width: 700px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @container (min-width: 1300px) { .cards { grid-template-columns: repeat(6, minmax(0, 1fr)); } }     /* cards from 190 px */
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px 9px; cursor: pointer; background: var(--panel); }
   .card:hover { border-color: var(--accent); }
+  .card.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
   .card.dim .val { opacity: .45; }
   .card .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 2px 6px; }     /* a narrow
      card puts the badge under the name */
-  .card .name { font-size: 12.5px; color: var(--muted); }
-  .card .val { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; }
-  .card .val small { font-size: 13px; font-weight: 500; color: var(--muted); }
-  .card svg { width: 100%; height: 30px; display: block; margin-top: 2px; }
+  .card .name { font-size: 15px; color: var(--muted); }
+  .card .val { font-size: 32px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.15; }
+  .card .val small { font-size: 16px; font-weight: 500; color: var(--muted); }
+  .card svg { width: 100%; height: 40px; display: block; margin: 2px 0; }
   .card svg path { fill: none; stroke: var(--accent); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
   .card.dim svg path { stroke: var(--bar); }
+  /* one chosen sensor on All sensors: its graph and numbers above the sites */
+  #s-one { display: none; margin-bottom: 22px; padding: 16px 20px 18px; }
+  #tab-sensors[data-one="yes"] #s-one { display: block; }
+  .one-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 4px; }
+  .one-head h2 { margin: 0; flex: 1 1 260px; }
+  .one-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 20px; align-items: start; }
+  @media (min-width: 1500px) { .one-body { grid-template-columns: minmax(0, 3fr) minmax(340px, 2fr); } }
+  #s-one .g-card { border: 0; padding: 0; background: none; }
+  #o-stats { max-width: 560px; }
   /* the comparison: the list on the left, graphs and statistics on the right; each side scrolls on its own */
-  #s-compare { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(235px, 18vw, 320px) minmax(0, 1fr);
-               grid-template-rows: minmax(0, 1fr); gap: 12px; }
+  #s-compare { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(280px, 22vw, 400px) minmax(0, 1fr);
+               grid-template-rows: minmax(0, 1fr); gap: 14px; }
   .c1 { --c: var(--s1); } .c2 { --c: var(--s2); } .c3 { --c: var(--s3); } .c4 { --c: var(--s4); } .c5 { --c: var(--s5); } .c6 { --c: var(--s6); }
   .s-pick { display: flex; flex-direction: column; min-height: 0; }
-  .s-pick-head { padding: 9px 12px 7px; border-bottom: 1px solid var(--line); }
-  .s-pick-head span { display: block; font-size: 12.5px; color: var(--muted); }
+  .s-pick-head { padding: 10px 14px 8px; border-bottom: 1px solid var(--line); }
+  .s-pick-head b { font-size: 18px; }
+  .s-pick-head span { display: block; font-size: 15px; line-height: 1.35; color: var(--muted); }
   .s-pick-head span.limit { color: var(--warn); font-weight: 650; }
-  #s-list { overflow-y: auto; min-height: 0; padding: 0 6px 8px; }
-  .pick-site { display: flex; flex-wrap: wrap; gap: 3px 8px; align-items: center; padding: 11px 6px 4px; }
-  .pick-site b { font-size: 13.5px; }
-  .pick-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 9px; align-items: center; width: 100%; font: inherit;
-           text-align: left; background: none; color: var(--text); border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; cursor: pointer; }
+  #s-list { overflow-y: auto; min-height: 0; padding: 10px; display: flex; flex-direction: column; gap: 14px; }
+  .pick-group { --sector: var(--other); --tint: var(--other-tint); flex: none; background: var(--tint); border: 1px solid var(--line);
+                border-left: 5px solid var(--sector); border-radius: 8px; padding: 0 6px 6px; }
+  .pick-group .site-head { gap: 0 10px; margin: 0; padding: 10px 6px 4px; }
+  .pick-group .site-head h2 { font-size: 18px; }
+  .pick-group .site-head .live { margin-left: 0; }
+  .pick-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; font: inherit;
+           text-align: left; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+           padding: 5px 8px; margin-top: 4px; cursor: pointer; }
   .pick-row:hover { border-color: var(--accent); }
   .pick-row:focus-visible, .seg button:focus-visible, svg.g:focus-visible, button.btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
   .pick-row.on { background: var(--info-bg); }
-  .pick-sw { width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid var(--muted); }
+  .pick-sw { width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid var(--muted); }
   .pick-row.on .pick-sw { border-color: var(--c); background: var(--c); }
-  .pick-name { min-width: 0; font-size: 13.5px; line-height: 1.25; }
+  .pick-name { min-width: 0; font-size: 16px; line-height: 1.3; }
   .pick-name b { font-weight: 650; }
-  .pick-name small { display: block; font-size: 12px; color: var(--muted); }
-  .pick-name .badge { font-size: 11px; padding: 0 7px; }
-  .pick-val { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
-  .pick-val b { font-size: 16px; font-weight: 650; color: var(--text); }
+  .pick-name small { display: block; font-size: 15px; color: var(--muted); }
+  .pick-name .badge { font-size: 15px; padding: 0 7px; }
+  .pick-val { white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 15px; color: var(--muted); }
+  .pick-val b { font-size: 18px; font-weight: 650; color: var(--text); }
   .pick-row.silent .pick-val b { color: var(--muted); font-weight: 500; }
   .s-main { min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
-  #s-note { margin-bottom: 8px; }
-  #s-note:empty { display: none; }
+  #s-note, #o-note { margin-bottom: 8px; font-size: 15px; }
+  #s-note:empty, #o-note:empty { display: none; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); }
-  .seg button { font: inherit; font-size: 14px; font-weight: 600; padding: 5px 16px; border: 0; border-right: 1px solid var(--line);
+  .seg button { font: inherit; font-size: 16px; font-weight: 600; padding: 6px 18px; border: 0; border-right: 1px solid var(--line);
                 background: none; color: var(--text); cursor: pointer; }
   .seg button:last-child { border-right: 0; }
   .seg button.on { background: var(--accent); color: var(--panel); }
-  #s-graphs.stale { opacity: .55; }
-  .g-card { padding: 8px 12px 2px; margin-bottom: 10px; }
-  .g-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; }
-  .g-head b { font-size: 15px; }
-  .g-legend { display: inline-flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; }
-  .key { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c); }
-  .g-note { font-size: 12px; color: var(--muted); }
+  #s-graphs.stale, #o-graphs.stale { opacity: .55; }
+  .g-card { padding: 10px 14px 4px; margin-bottom: 12px; }
+  .g-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; }
+  .g-head b { font-size: 19px; }
+  .g-legend { display: inline-flex; flex-wrap: wrap; gap: 2px 18px; font-size: 16px; }
+  .key { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; background: var(--c); }
+  .g-note { font-size: 15px; color: var(--muted); }
   svg.g { width: 100%; display: block; cursor: crosshair; touch-action: pan-y; }
-  svg.g text { fill: var(--muted); font-size: 11.5px; font-family: inherit; font-variant-numeric: tabular-nums; }
+  svg.g text { fill: var(--muted); font-size: 15px; font-family: inherit; font-variant-numeric: tabular-nums; }
   svg.g text.end-label { fill: var(--text); font-weight: 600; }
   svg.g text.limit-name { paint-order: stroke; stroke: var(--panel); stroke-width: 3px; stroke-linejoin: round; }
   svg.g .grid { stroke: var(--line); stroke-width: 1; }
   svg.g .normal-band { fill: var(--muted); opacity: .13; }
   svg.g .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 4; }
-  svg.g .ln { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  svg.g .ln { fill: none; stroke: var(--c); stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
   svg.g .pt { fill: var(--c); stroke: var(--panel); stroke-width: 2; }
   svg.g .cross { stroke: var(--muted); stroke-width: 1; }
   #s-tip { position: fixed; display: none; pointer-events: none; z-index: 4; background: var(--panel); border: 1px solid var(--line);
-           border-radius: 8px; padding: 7px 11px; font-size: 12.5px; box-shadow: 0 2px 12px rgba(0,0,0,.22); }
+           border-radius: 8px; padding: 8px 12px; font-size: 15px; box-shadow: 0 2px 12px rgba(0,0,0,.22); }
   #s-tip table { width: auto; }
-  #s-tip td { padding: 1px 0 1px 10px; border: 0; white-space: nowrap; }
+  #s-tip td { padding: 1px 0 1px 12px; border: 0; white-space: nowrap; }
   #s-tip td:first-child { padding-left: 0; }
-  #s-tip b { font-size: 14.5px; }
-  .stats th { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--text); vertical-align: bottom; }
-  .stats th small { display: block; font-weight: 400; color: var(--muted); }
-  .stats td { padding: 5px 8px; font-size: 14px; }
-  .stats td small { display: block; font-size: 11.5px; color: var(--muted); }
-  .stats td:first-child { color: var(--muted); font-size: 13px; }
+  #s-tip b { font-size: 16px; }
+  .stats th { vertical-align: bottom; color: var(--text); }
+  .stats th small { display: block; font-weight: 400; font-size: 15px; color: var(--muted); }
+  .stats td { padding: 9px 10px; font-size: 16px; }
+  .stats td small { display: block; font-size: 15px; color: var(--muted); }
+  .stats td:first-child { color: var(--muted); font-size: 16px; }
   /* ---- Trust view: the counts, the newest records on the left, the check of one record on the right */
-  .safe-line { margin: 4px 0 2px; font-size: 19px; }
-  .safe-line b { font-size: 22px; }
+  .safe-line { margin: 6px 0 4px; font-size: 22px; }
+  .safe-line b { font-size: 25px; }
   .safe-back { margin: 2px 0; font-weight: 650; color: var(--bad); }
-  .safe-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 18px; align-items: start; }
-  .safe-grid h3 { margin-top: 8px; }
-  .records td { padding: 5px 8px; }
+  .safe-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+  .safe-grid h3 { margin-top: 12px; }
+  .records td { padding: 12px 10px; }
+  .records td.site { white-space: nowrap; }
   .records tr.picked td { background: var(--info-bg); }
-  button.btn { font: inherit; font-size: 13px; font-weight: 600; padding: 3px 14px; border: 1px solid var(--accent); color: var(--accent);
+  button.btn { font: inherit; font-size: 16px; font-weight: 600; padding: 5px 16px; border: 1px solid var(--accent); color: var(--accent);
                background: none; border-radius: 6px; cursor: pointer; }
   button.btn:hover { background: var(--info-bg); }
   button.btn:disabled { opacity: .45; cursor: default; background: none; }
-  .check-panel { position: sticky; top: 0; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: var(--bg); }
-  .check-panel p { margin: 6px 0; }
-  .check-title { font-weight: 650; }
-  .verdict { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 6px; font-size: 21px; font-weight: 650; line-height: 1.3; }
-  .verdict svg.i { width: 28px; height: 28px; }
+  .check-panel { position: sticky; top: 0; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; background: var(--bg); }
+  .check-panel p { margin: 8px 0; }
+  .check-title { font-weight: 650; font-size: 18px; }
+  .verdict { display: flex; gap: 10px; align-items: flex-start; margin: 10px 0 6px; font-size: 22px; font-weight: 650; line-height: 1.3; }
+  .verdict svg.i { width: 30px; height: 30px; }
   .verdict.good svg.i { color: var(--ok); } .verdict.bad svg.i { color: var(--bad); } .verdict.unknown svg.i { color: var(--muted); }
-  .diffs { margin: 6px 0; padding: 8px 12px 8px 28px; border-radius: 8px; background: var(--bad-bg); }
-  .diffs li { margin: 2px 0; overflow-wrap: anywhere; }
-  .edited-note { padding: 7px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
-  .check-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-  .fine-print { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
-  .checked-what { border-top: 1px solid var(--line); padding-top: 8px; font-size: 13px; color: var(--muted); }
+  .diffs { margin: 8px 0; padding: 10px 14px 10px 30px; border-radius: 8px; background: var(--bad-bg); }
+  .diffs li { margin: 3px 0; overflow-wrap: anywhere; }
+  .edited-note { padding: 8px 14px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+  .check-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+  .fine-print { font-size: 15px; color: var(--muted); overflow-wrap: anywhere; }
+  .checked-what { border-top: 1px solid var(--line); padding-top: 10px; font-size: 15px; color: var(--muted); }
   @media (max-width: 1100px) { .safe-grid { grid-template-columns: minmax(0, 1fr); } .check-panel { position: static; } }
-  @media (max-height: 880px) and (min-width: 1001px) {     /* laptop height: a tighter Trust view, so it fits without scrolling */
-    #tab-trust section { padding: 8px 16px; margin-bottom: 8px; }
-    #tab-trust p.sub { margin-bottom: 4px; font-size: 12px; }
-    #tab-trust th { padding: 2px 8px; }
-    #tab-trust td { padding: 2px 8px; }
-    .safe-line { font-size: 17px; margin: 0; } .safe-line b { font-size: 19px; }
-    #tab-trust .bar.wide { margin: 2px 0 0; height: 8px; }
-    .safe-grid h3 { margin: 6px 0 4px; }
-    button.btn { padding: 1px 12px; }
-  }
+  /* ---- Details view: the system in cards across the whole width, the refill button under the gateways */
+  .sys { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+  .sys-item { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; background: var(--bg); }
+  .sys-item .k { color: var(--muted); font-size: 15px; }
+  .sys-item .v { font-size: 20px; font-weight: 650; margin-top: 2px; overflow-wrap: anywhere; }
+  .refill { display: none; margin-top: 14px; }
+  .refill.has-button { display: block; }
+  .refill-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+  button.btn.big { font-size: 18px; font-weight: 650; padding: 10px 24px; }
+  .refill-note { margin-top: 12px; padding: 12px 16px; border-radius: 8px; background: var(--info-bg); }
+  .refill-note:empty { display: none; }
+  .refill-note.done { background: var(--ok-bg); } .refill-note.failed { background: var(--bad-bg); color: var(--bad); }
+  .refill-note ul { margin: 6px 0 0; padding-left: 22px; }
+  .refill-note.failed ul { color: var(--text); }
+  .spin { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); margin-right: 8px; animation: blink 1.2s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
   @media (max-width: 1000px) {
     #tab-sensors.on[data-mode="compare"] { flex: none; min-height: 0; }
     #s-compare { display: block; }
@@ -446,8 +487,11 @@
     .s-bar { margin: 0 -14px; padding: 6px 14px; }
   }
   @media (max-width: 640px) {
-    .seg.s-mode button { padding: 7px 12px; }
-    .s-bar #s-ranges button { padding: 8px 10px; }
+    .seg.s-mode button { padding: 8px 14px; }
+    .s-bar #s-ranges button { padding: 9px 12px; }
+    :is(#tab-sensors, #tab-trust, #tab-details) section { padding: 14px 12px; }
+    .site-block { padding: 12px 12px 4px; }
+    #s-one { padding: 12px; }
   }
   .empty { color: var(--muted); padding: 10px 2px; }
   .wrap { overflow-x: auto; }
@@ -523,8 +567,25 @@
       <div class="seg" id="s-ranges" role="group" aria-label="Time range"></div>
     </div>
     <div id="s-all">
-      <p class="sub">Every value shown here was read back from the blockchain, not from the sensor. Click a sensor to see its graph in
-         Compare. "Silent" means no new reading arrived for <span id="sa-all">90</span> seconds.</p>
+      <p class="sub">Every value shown here was read back from the blockchain, not from the sensor. Click a sensor to see its graph
+         and numbers. To put several sensors in one graph, use Compare. "Silent" means no new reading arrived for
+         <span id="sa-all">90</span> seconds.</p>
+      <div class="box" id="s-one">
+        <div class="one-head">
+          <h2 id="o-title"></h2>
+          <button type="button" class="btn" id="o-compare">Compare with other sensors</button>
+          <button type="button" class="btn" id="o-close">Close</button>
+        </div>
+        <div class="muted" id="o-note"></div>
+        <div class="one-body">
+          <div id="o-graphs"></div>
+          <div id="o-statbox">
+            <h3>Statistics of the chosen range</h3>
+            <div class="wrap"><table class="stats" id="o-stats"></table></div>
+            <p class="sub" id="o-explain"></p>
+          </div>
+        </div>
+      </div>
       <div id="groups"></div>
     </div>
     <div id="s-compare">
@@ -551,7 +612,8 @@
     <section>
       <h2>Who may send data?</h2>
       <p class="sub">The list of approved gateways is stored on the blockchain and checked by a smart contract for every batch.
-         A gateway that is not on the list is refused: its data never reaches the chain. <span id="reginfo"></span></p>
+         Only gateways on the list get a receipt from the contract; this page marks every other gateway as not approved.
+         <span id="reginfo"></span></p>
       <div class="wrap"><table>
         <thead><tr><th>Gateway</th><th>Status</th><th class="num">Batches stored</th><th class="num">Readings stored</th><th class="num">Last data</th></tr></thead>
         <tbody id="gw-trust"></tbody>
@@ -581,23 +643,33 @@
   <div class="tab" id="tab-details">
     <section>
       <h2>System</h2>
-      <div class="wrap"><table><tbody id="sysinfo"></tbody></table></div>
+      <div class="sys" id="sysinfo"></div>
+    </section>
+    <section>
+      <h2>Gateways (technical)</h2>
+      <p class="sub">Balance = the ADA the gateway's wallet has left for paying its batches.</p>
+      <div class="wrap"><table>
+        <thead><tr><th>Name</th><th>Wallet address</th><th class="num">Balance (ADA)</th><th class="num">Batches</th><th class="num">Readings</th>
+          <th class="num">Last batch seen</th><th class="num">Receipts</th></tr></thead>
+        <tbody id="gateways"></tbody>
+      </table></div>
+      <div class="refill" id="refill">
+        <div class="refill-row">
+          <button type="button" class="btn big" id="refill-button">Refill balances</button>
+          <span class="muted">Wallets with less than 3,500 ADA are filled up to 5,000 ADA. The same as <span class="mono">sites.sh topup</span>.</span>
+        </div>
+        <div class="refill-note" id="refill-note" role="status" aria-live="polite"></div>
+      </div>
     </section>
     <section>
       <h2>Latest batches (technical)</h2>
-      <p class="sub"><b id="d-totals"></b> Depth = blocks on top of the block that holds the batch. <span id="olderfinal"></span></p>
+      <p class="sub">One row per batch a gateway sent: who signed it, how many readings, which block it is in, and how many blocks are on
+         top (<span id="d-final">60</span> = final). Empty Warnings means nothing is wrong.</p>
+      <p class="sub"><b id="d-totals"></b> <span id="olderfinal"></span></p>
       <div class="wrap"><table>
         <thead><tr><th>Gateway (signer)</th><th class="num">Batch no.</th><th class="num">Readings</th><th>Seen</th><th class="num">Block</th>
           <th>Depth</th><th>Transaction</th><th>Warnings</th></tr></thead>
         <tbody id="batches"></tbody>
-      </table></div>
-    </section>
-    <section>
-      <h2>Gateways (technical)</h2>
-      <div class="wrap"><table>
-        <thead><tr><th>Name</th><th>Wallet address</th><th class="num">Batches</th><th class="num">Readings</th>
-          <th class="num">Last batch seen</th><th class="num">Receipts</th></tr></thead>
-        <tbody id="gateways"></tbody>
       </table></div>
     </section>
   </div>
@@ -646,14 +718,14 @@
   var FALLBACK_PICKS = 2;             // ... and when there is no sensor of these kinds, the first ones
   var SENSOR_KEY = /^[A-Za-z0-9_.-]{1,64}\|[a-z_]+$/;           // "<sensor id>|<kind>"
   var HISTORY_TIMEOUT_MS = 15000;
-  var GRAPH = {left: 52, right: 14, labelRight: 78, top: 10, bottom: 24, minWidth: 260,
-               minHeight: 190, maxHeight: 380, aroundAll: 200, aroundEach: 62};     // pixels
+  var GRAPH = {left: 58, right: 14, labelRight: 92, top: 12, bottom: 30, minWidth: 260,
+               minHeight: 220, maxHeight: 400, aroundAll: 200, aroundEach: 84};     // pixels
   var END_LABELS_MAX = 4;             // lines of one graph are named at their ends only up to this many ...
   var END_LABELS_MIN_WIDTH = 520;     // ... in a graph at least this wide ...
-  var END_LABEL_GAP = 13;             // ... and when the names are at least this many pixels apart
-  var LIMIT_NAME_WIDTH = 150;         // pixels between the names of the dashed limits of different kinds
+  var END_LABEL_GAP = 17;             // ... and when the names are at least this many pixels apart
+  var LIMIT_NAME_WIDTH = 175;         // pixels between the names of the dashed limits of different kinds
   var TIME_STEPS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800];
-  var PIXELS_PER_TIME_TICK = 90;
+  var PIXELS_PER_TIME_TICK = 100;
   var HOVER_EDGE = 0.003;             // the readout takes a reading up to this share of the range beyond a line's end ...
   var HOVER_EDGE_MIN_S = 10;          // ... but at least this many seconds
   var HOVER_KEY_STEPS = 100;          // the arrow keys move the readout by 1/100 of the range
@@ -679,7 +751,7 @@
 
   // ------------------------------------------------------------------ the Sensors view in the address
   // ---- address: pure functions (test_server.py runs this block with node)
-  // The address keeps the view of the Sensors page and the selection of Compare:
+  // The address keeps the view of the Sensors page and the selection of Compare (in All sensors: the one chosen sensor):
   // #m=compare&s=VIN_001|soil_moisture,,SOL_001|power&r=300 (an empty place keeps the colours of the others), or
   // #m=all&... Without "m=", an address that names a selection or a range is one of Compare; so is the old
   // #AGRI_001|temperature, which selects that one sensor.
@@ -708,7 +780,9 @@
   // ---- end of address
   var fromAddress = readHash(location.hash);
   var mode = fromAddress.mode || DEFAULT_MODE;
-  var picks = fromAddress.picks;                    // null = nothing chosen yet: a default selection is compared
+  var picks = fromAddress.picks;                    // Compare: null = nothing chosen yet, a default selection is compared
+  var one = null;                                   // All sensors: the key of the one sensor shown in full, or null
+  if (mode === "all") { one = (picks || [])[0] || null; picks = null; }
   var range = fromAddress.range || DEFAULT_RANGE;
   var last = null, failed = false, tab = DEFAULT_TAB;
   var demoTabKey = "";       // step and tab of the live demo that the page last switched to (switch only on a change)
@@ -823,32 +897,45 @@
     return "";
   }
   function sensorCard(s, x) {
-    return "<div class=\"card" + (x.silent ? " dim" : "") + "\" data-key=\"" + esc(keyOf(x)) + "\">" +
+    return "<div class=\"card" + (x.silent ? " dim" : "") + (keyOf(x) === shownOne(s) ? " sel" : "") + "\" data-key=\"" + esc(keyOf(x)) + "\">" +
       "<div class=\"row\"><span class=\"name\">" + esc(x.sensor) + " · " + esc(kindName(x.kind)) + "</span>" + sensorBadge(s, x) + "</div>" +
       "<div class=\"val\">" + esc(x.text) + " <small>" + esc(x.unit) + "</small></div>" + spark(x.points) +
       "<div class=\"muted small\">" + (x.silent ? "last value " : "updated ") + dur(x.seen_age) + " ago</div></div>";
   }
+  // gateway id -> its site (name, region, sector)
+  function sitesById(s) {
+    var sites = {};
+    buildSites(s).forEach(function (site) { if (site.id) sites[site.id] = site; });
+    return sites;
+  }
+  // The header of the block of a site: its name, where it is and its sector, and how many of its sensors are live
+  // (liveText "" = the caller writes it later, into the span with data-live)
+  function siteHeadHtml(site, gateway, withGateway, liveText) {
+    var where = site ? [site.region, site.sector].filter(Boolean).join(" · ") : "";
+    return "<div class=\"site-head\"><h2>" + esc(site && site.name ? site.name : gateway) + "</h2>" +
+      (where ? "<span class=\"where\">" + esc(where) + "</span>" : "") +
+      (withGateway ? "<span class=\"where\">gateway " + esc(gateway) + "</span>" : "") +
+      "<span class=\"live\" data-live=\"" + esc(gateway) + "\">" + esc(liveText) + "</span></div>";
+  }
   var cardPressed = false;      // while a mouse button is down on the cards they are not redrawn: no click is lost
+  // every site is a block of its own: header, then its cards
   function renderCards(s) {
     if (cardPressed) return;
-    var gws = {}, order = [];
-    s.sensors.forEach(function (x) {
-      var g = x.gateway || "unknown";
-      if (!gws[g]) { gws[g] = []; order.push(g); }
-      gws[g].push(x);
+    var sites = sitesById(s);
+    var blocks = byGateway(s).map(function (group) {
+      var site = sites[group.gateway], live = group.sensors.filter(function (x) { return !x.silent; }).length;
+      return "<div class=\"site-block " + sectorClass(site && site.sector) + "\">" +
+        siteHeadHtml(site, group.gateway, true, live + " of " + group.sensors.length + " sensors live") +
+        "<div class=\"cards\">" + group.sensors.map(function (x) { return sensorCard(s, x); }).join("") + "</div></div>";
     });
-    order.sort();
-    var out = order.map(function (g) {
-      var list = gws[g], live = list.filter(function (x) { return !x.silent; }).length;
-      return "<div class=\"gh\"><b>Gateway " + esc(g) + "</b><span class=\"muted small\">" + live + " of " + list.length + " sensors live</span></div>" +
-        "<div class=\"cards\">" + list.map(function (x) { return sensorCard(s, x); }).join("") + "</div>";
-    });
-    $("groups").innerHTML = out.length ? out.join("") : "<div class=\"empty\">No sensor readings on the chain yet.</div>";
+    $("groups").innerHTML = blocks.length ? blocks.join("") : "<div class=\"empty\">No sensor readings on the chain yet.</div>";
   }
 
   // ------------------------------------------------------------------ sensors tab: the switch between the two views
-  function renderMode() {
+  // s = the state (missing before the first answer)
+  function renderMode(s) {
     $("tab-sensors").setAttribute("data-mode", mode);
+    $("tab-sensors").setAttribute("data-one", mode === "all" && s && shownOne(s) ? "yes" : "no");
     Array.prototype.forEach.call($("s-mode").querySelectorAll("button"), function (b) {
       var on = b.getAttribute("data-mode") === mode;
       b.className = on ? "on" : "";
@@ -856,8 +943,8 @@
     });
   }
   function renderSensors(s) {
-    renderMode();
-    if (mode === "all") renderCards(s);
+    renderMode(s);
+    if (mode === "all") renderAll(s);
     else renderCompare(s);
   }
   function setMode(next) {
@@ -873,7 +960,21 @@
     document.querySelector(".s-main").scrollTop = 0;
     if ($("tab-sensors").getBoundingClientRect().top < 0) $("tab-sensors").scrollIntoView({block: "start"});
   }
-  // a click on a card: Compare with this sensor selected, and the sensor visible in the list
+  // a click on a card: this one sensor is shown in full above the sites (it replaces the sensor shown before)
+  function selectOne(key) {
+    hideReadout();
+    one = key;
+    saveAddress();
+    render(last);
+    scrollSensorsToTop();
+  }
+  function closeOne() {
+    hideReadout();
+    one = null;
+    saveAddress();
+    render(last);
+  }
+  // the button of the single view: Compare with this sensor selected, and the sensor visible in the list
   function openInCompare(key) {
     picks = [key];
     setMode("compare");
@@ -892,6 +993,10 @@
       groups[g].push(x);
     });
     return order.filter(function (g) { return groups[g]; }).map(function (g) { return {gateway: g, sensors: groups[g]}; });
+  }
+  // the sensor shown in full on All sensors: null when none was chosen or it is not on the chain
+  function shownOne(s) {
+    return one && s.sensors.some(function (x) { return keyOf(x) === one; }) ? one : null;
   }
   // the selection shown while nothing was chosen, so that the page is never empty
   function defaultPicks(s) {
@@ -915,7 +1020,8 @@
     return out;
   }
   function saveAddress() {
-    try { history.replaceState(null, "", writeHash(picks, range, mode)); } catch (e) {}
+    var chosen = mode === "all" ? (one ? [one] : null) : picks;
+    try { history.replaceState(null, "", writeHash(chosen, range, mode)); } catch (e) {}
   }
   var pickNote = "";          // why the last click changed nothing
   function togglePick(key) {
@@ -932,16 +1038,14 @@
   // lost while the page refreshes. A sensor gets a badge only when something is wrong: "Silent" or "Out of range".
   var listRows = {};
   function sensorListHtml(s, groups) {
-    var sites = {};
-    buildSites(s).forEach(function (site) { if (site.id) sites[site.id] = site; });
+    var sites = sitesById(s);
     return groups.map(function (group) {
-      var site = sites[group.gateway], g = group.gateway;
-      return "<div class=\"pick-site\"><b>" + esc(site ? siteLabel(site) : g) + "</b>" +
-        "<span class=\"muted small\" data-live=\"" + esc(g) + "\"></span></div>" +
+      var site = sites[group.gateway];
+      return "<div class=\"pick-group " + sectorClass(site && site.sector) + "\">" + siteHeadHtml(site, group.gateway, false, "") +
         group.sensors.map(function (x) {
           return "<button type=\"button\" class=\"pick-row\" data-key=\"" + esc(keyOf(x)) + "\"><i class=\"pick-sw\"></i><span class=\"pick-name\"><b>" + esc(x.sensor) +
             "</b><small></small></span><span class=\"pick-val\"></span></button>";
-        }).join("");
+        }).join("") + "</div>";
     }).join("") || "<div class=\"empty\">No sensor readings on the chain yet.</div>";
   }
   function renderSensorList(s, chosen) {
@@ -1010,6 +1114,21 @@
     if (chosenNow.some(Boolean)) loadHistory(historyQuery(chosenNow));
     drawHistory();
   }
+  // All sensors: the cards of every site, and the graph and numbers of the one chosen sensor above them
+  function renderAll(s) {
+    renderCards(s);
+    var key = shownOne(s);
+    chosenNow = key ? [key] : [];
+    if (!key) return;
+    var x = s.sensors.filter(function (row) { return keyOf(row) === key; })[0], site = sitesById(s)[x.gateway];
+    $("o-title").textContent = site ? siteLabel(site) : x.gateway;
+    renderRanges();
+    loadHistory(historyQuery(chosenNow));
+    drawHistory();
+  }
+  // The graph area of the view on show: Compare has its own, the one sensor of All sensors has another
+  // (name = note, graphs, statbox, stats or explain)
+  function part(name) { return $((mode === "all" ? "o-" : "s-") + name); }
   // the series of the history that are still selected, in the order of their colour places
   function shownSeries() {
     if (!hist) return [];
@@ -1018,10 +1137,10 @@
   }
   function colourClass(series) { return "c" + (chosenNow.indexOf(series.key) + 1); }
   function drawHistory() {
-    if (tab !== "sensors" || mode !== "compare" || hovering) return;    // not under the mouse: the graphs hold while you look
+    if (tab !== "sensors" || hovering || !chosenNow.some(Boolean)) return;    // not under the mouse: the graphs hold while you look
     var series = shownSeries();
     var stale = !!hist && hist.query !== historyQuery(chosenNow);
-    $("s-graphs").className = stale ? "stale" : "";
+    part("graphs").className = stale ? "stale" : "";
     renderHistoryNote(series);
     renderGraphs(series);
     renderStats(series);
@@ -1033,7 +1152,7 @@
       note = (range === "all" ? "From " + timeText(hist.from, hist.to - hist.from) + " to " : "Up to ") + clock(hist.to) + " UTC, the newest reading on the blockchain.";
       if (series.some(function (x) { return x.thinned; })) note += " Long lines are thinned; lows and highs are kept.";
     }
-    $("s-note").textContent = note;
+    part("note").textContent = note;
   }
 
   // ------------------------------------------------------------------ sensors tab: the graphs, one for each unit
@@ -1108,13 +1227,13 @@
     for (var v = scale.low; v <= scale.high + scale.step / 2; v += scale.step) {
       var y = geo.y(v).toFixed(1);
       out.push("<line class=\"grid\" x1=\"" + GRAPH.left + "\" x2=\"" + right + "\" y1=\"" + y + "\" y2=\"" + y + "\"/>" +
-        "<text x=\"" + (GRAPH.left - 6) + "\" y=\"" + (+y + 4) + "\" text-anchor=\"end\">" + v.toFixed(scale.decimals) + "</text>");
+        "<text x=\"" + (GRAPH.left - 6) + "\" y=\"" + (+y + 5) + "\" text-anchor=\"end\">" + v.toFixed(scale.decimals) + "</text>");
     }
     var span = geo.to - geo.from, room = Math.max(2, Math.floor((right - GRAPH.left) / PIXELS_PER_TIME_TICK));
     var step = TIME_STEPS.filter(function (t) { return span / t <= room; })[0] || TIME_STEPS[TIME_STEPS.length - 1];
     for (var t = Math.ceil(geo.from / step) * step; t <= geo.to; t += step) {
       var x = geo.x(t), anchor = x < GRAPH.left + 28 ? "start" : x > right - 28 ? "end" : "middle";
-      out.push("<text x=\"" + x.toFixed(1) + "\" y=\"" + (bottom + 16) + "\" text-anchor=\"" + anchor + "\">" + timeText(t, step < 60 ? 0 : span) + "</text>");
+      out.push("<text x=\"" + x.toFixed(1) + "\" y=\"" + (bottom + 20) + "\" text-anchor=\"" + anchor + "\">" + timeText(t, step < 60 ? 0 : span) + "</text>");
     }
     return out.join("");
   }
@@ -1165,7 +1284,7 @@
       limitNamesSvg(group, geo) +
       labels.map(function (l) {
         return "<g class=\"" + colourClass(l.series) + "\"><circle class=\"pt\" cx=\"" + l.x.toFixed(1) + "\" cy=\"" + l.y.toFixed(1) + "\" r=\"5\"/></g>" +
-          "<text class=\"end-label\" x=\"" + (l.x + 9).toFixed(1) + "\" y=\"" + (l.y + 4).toFixed(1) + "\">" + esc(l.series.sensor) + "</text>";
+          "<text class=\"end-label\" x=\"" + (l.x + 9).toFixed(1) + "\" y=\"" + (l.y + 5).toFixed(1) + "\">" + esc(l.series.sensor) + "</text>";
       }).join("") +
       (empty ? "<text x=\"" + (width / 2) + "\" y=\"" + (height / 2) + "\" text-anchor=\"middle\">No readings in this range.</text>" : "") +
       "<g class=\"hover\"></g>";
@@ -1174,12 +1293,12 @@
   function renderGraphs(series) {
     graphs = [];
     if (!series.length || hist.to === null) {
-      $("s-graphs").innerHTML = "<div class=\"empty\">" + (histFailed ? "No graph: the history could not be loaded." : hist || !chosenNow.some(Boolean) ? "Waiting for sensor readings on the chain." : "Loading ...") + "</div>";
+      part("graphs").innerHTML = "<div class=\"empty\">" + (histFailed ? "No graph: the history could not be loaded." : hist || !chosenNow.some(Boolean) ? "Waiting for sensor readings on the chain." : "Loading ...") + "</div>";
       return;
     }
     var groups = unitGroups(series);
     var height = Math.round(Math.max(GRAPH.minHeight, Math.min(GRAPH.maxHeight, (window.innerHeight - GRAPH.aroundAll) / groups.length - GRAPH.aroundEach)));
-    var box = $("s-graphs"), focused = Array.prototype.indexOf.call(box.querySelectorAll("svg.g"), document.activeElement);
+    var box = part("graphs"), focused = Array.prototype.indexOf.call(box.querySelectorAll("svg.g"), document.activeElement);
     box.innerHTML = groups.map(function (group) { return graphCard(group, height); }).join("");
     var svgs = box.querySelectorAll("svg.g");
     var named = groups.some(function (group, i) { return namesLines(group, svgs[i].clientWidth); });
@@ -1272,7 +1391,7 @@
     {label: "Energy", only: "energy_kwh", cell: function (x, st) { return st.energy_kwh === null ? "-" : "<b>" + st.energy_kwh.toFixed(2) + " kWh</b>"; }}
   ];
   function renderStats(series) {
-    $("s-statbox").style.display = series.length ? "" : "none";
+    part("statbox").style.display = series.length ? "" : "none";
     if (!series.length) return;
     var head = "<tr><th></th>" + series.map(function (x) {
       return "<th class=\"num " + colourClass(x) + "\"><i class=\"key\"></i>" + esc(x.sensor) + "<small>" + esc(kindName(x.kind)) + "</small></th>";
@@ -1284,8 +1403,8 @@
         return "<td class=\"num\">" + (x.stats.count ? row.cell(x, x.stats) : "-") + "</td>";
       }).join("") + "</tr>";
     }).join("");
-    setHtml("s-stats", head + rows);
-    $("s-explain").textContent = "Computed from every reading of the range, not only from the drawn points. A pause longer than " + hist.gap_s +
+    setHtml(mode === "all" ? "o-stats" : "s-stats", head + rows);
+    part("explain").textContent = "Computed from every reading of the range, not only from the drawn points. A pause longer than " + hist.gap_s +
       " s counts neither as time nor as energy. Missing readings are holes in the sensor's own numbering; the new numbering after a sensor restart is not counted.";
   }
 
@@ -1322,7 +1441,7 @@
     setHtml("records-trust", list.map(function (b) {
       var who = labels[b.signer_name] || b.signer_name || UNKNOWN_SIGNER, time = clock(s.server_time - b.seen_age);
       checkRows[b.txid] = {who: who, time: time};
-      return "<tr data-tx=\"" + esc(b.txid) + "\"><td>" + time + "</td><td><b>" + esc(who) + "</b></td><td class=\"num hide-narrow\">" + b.readings + "</td>" +
+      return "<tr data-tx=\"" + esc(b.txid) + "\"><td>" + time + "</td><td class=\"site\"><b>" + esc(who) + "</b></td><td class=\"num hide-narrow\">" + b.readings + "</td>" +
         (wrong ? "<td>" + recordProblem(b) + "</td>" : "") + "<td class=\"num\"><button type=\"button\" class=\"btn\" data-tx=\"" + esc(b.txid) + "\">Check</button></td></tr>";
     }).join("") || "<tr><td colspan=\"5\" class=\"empty\">No records on the chain yet.</td></tr>");
     markPickedRecord();
@@ -1428,6 +1547,12 @@
   }
 
   // ------------------------------------------------------------------ details tab
+  // the balance of a wallet (g.wallet of /api/state: ADA left for paying), with a badge when it is low or empty
+  function balanceCell(wallet) {
+    if (!wallet) return "-";
+    var flag = wallet.state === "empty" ? " " + badge("b-bad", "empty", wallet.text) : wallet.state === "low" ? " " + badge("b-warn", "low", wallet.text) : "";
+    return "<b>" + fixed(wallet.ada, 0) + "</b>" + flag;
+  }
   function renderDetails(s) {
     var t = s.tip, k = s.kupo, c = s.counts, r = s.registry || {};
     var rows = [
@@ -1437,7 +1562,7 @@
       ["Batches / readings", c.batches + " / " + c.readings],
       ["Registry on the chain", r.known ? r.size + " approved keys" : "unknown" + (r.error ? ": " + esc(r.error) : "")]
     ];
-    $("sysinfo").innerHTML = rows.map(function (x) { return "<tr><td class=\"muted\" style=\"width:220px\">" + x[0] + "</td><td>" + x[1] + "</td></tr>"; }).join("");
+    $("sysinfo").innerHTML = rows.map(function (x) { return "<div class=\"sys-item\"><div class=\"k\">" + x[0] + "</div><div class=\"v\">" + x[1] + "</div></div>"; }).join("");
     var out = [], list = s.batches.slice(0, 8);
     list.forEach(function (b) {
       var depthCell;
@@ -1460,10 +1585,13 @@
     var more = c.batches - list.length;
     $("d-totals").textContent = "Final: " + num(c.final) + ". Waiting: " + num(c.batches - c.final - c.rolled_back) +
       (c.rolled_back ? ". Rolled back: " + num(c.rolled_back) : "") + ".";
+    $("d-final").textContent = s.final_depth;
+    renderRefill(s);
     $("olderfinal").textContent = more > 0 ? more + " older batches are not listed." : "";
     $("gateways").innerHTML = s.gateways.map(function (g) {
       return "<tr><td>" + (g.name ? "<b>" + esc(g.name) + "</b>" : badge("b-warn", "unknown signer")) + "</td>" +
-        "<td class=\"mono\">" + esc(g.address) + "</td><td class=\"num\">" + g.batches + "</td><td class=\"num\">" + g.readings + "</td>" +
+        "<td class=\"mono\">" + esc(g.address) + "</td><td class=\"num\">" + balanceCell(g.wallet) + "</td>" +
+        "<td class=\"num\">" + g.batches + "</td><td class=\"num\">" + g.readings + "</td>" +
         "<td class=\"num\">" + (g.last_batch_age === null ? "never" : dur(g.last_batch_age) + " ago") + "</td>" +
         "<td class=\"num\">" + (g.receipts === null ? "-" : g.receipts) + "</td></tr>";
     }).join("");
@@ -1823,6 +1951,51 @@
     req.send(JSON.stringify({site: site, action: action}));
   }
 
+  // ---- the refill button (Details view): s.refill is the server's status of it, null when the server has no such button
+  var refillAsked = false;    // true from the click until the server has answered
+  var REFILL_TIMEOUT_MS = 10000;
+  var REFILL_RUNNING_TEXT = "Refilling: the wallets are read, then filled up. This takes about a minute.";
+  // the status box under the button: running, or how the last refill ended, with one line for each wallet
+  function refillNoteHtml(r, running) {
+    if (running) return "<span class=\"spin\"></span><b>" + REFILL_RUNNING_TEXT + "</b>";
+    if (r.state === "idle") return "";
+    var at = r.finished ? " <span class=\"muted\">(" + clock(r.finished) + " UTC)</span>" : "";
+    return "<b>" + esc(r.message) + "</b>" + at + "<ul>" + r.lines.map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ul>";
+  }
+  function renderRefill(s) {
+    var r = s.refill;
+    $("refill").className = r ? "refill has-button" : "refill";
+    if (!r) return;
+    var running = refillAsked || r.state === "running";
+    $("refill-button").disabled = running;
+    $("refill-button").textContent = running ? "Refilling ..." : "Refill balances";
+    $("refill-note").className = "refill-note " + (running ? "running" : r.state);
+    setHtml("refill-note", refillNoteHtml(r, running));
+  }
+  function sendRefill() {
+    refillAsked = true;
+    render(last);
+    var req = new XMLHttpRequest();
+    req.open("POST", "/api/refill");
+    req.timeout = REFILL_TIMEOUT_MS;
+    req.setRequestHeader("Content-Type", "application/json");
+    req.setRequestHeader(CONTROL_HEADER, "1");
+    function done(answer) {
+      refillAsked = false;
+      controlAnswers++;           // a state asked for before this answer is out of date
+      last.refill = answer || {state: "failed", message: "The refill did not work: no good answer from the server. Look at the balances, then try again.",
+                               lines: [], finished: last.server_time};
+      render(last);
+    }
+    req.onload = function () {
+      var answer = null;
+      try { if (req.status === 200) answer = JSON.parse(req.responseText); } catch (e) { answer = null; }
+      done(answer);
+    };
+    req.onerror = req.ontimeout = function () { done(null); };
+    req.send("{}");
+  }
+
   // ---- the newest records on the chain: time, site, number of readings (a rolled back record is not on the chain)
   // the site as html; its region can be left out where there is little room
   function recordSite(site) {
@@ -1912,8 +2085,11 @@
   $("groups").addEventListener("click", function (e) {
     var card = e.target.closest(".card");
     cardPressed = false;
-    if (card && last) openInCompare(card.getAttribute("data-key"));
+    if (card && last) selectOne(card.getAttribute("data-key"));
   });
+  $("refill-button").addEventListener("click", function () { if (last) sendRefill(); });
+  $("o-close").addEventListener("click", function () { if (last) closeOne(); });
+  $("o-compare").addEventListener("click", function () { if (last && one) openInCompare(one); });
   $("groups").addEventListener("mousedown", function () { cardPressed = true; });
   document.addEventListener("mouseup", function () { setTimeout(function () { cardPressed = false; }, 0); });   // after the click
   $("s-list").addEventListener("click", function (e) {
@@ -1927,21 +2103,27 @@
     saveAddress();
     render(last);
   });
-  $("s-graphs").addEventListener("mousemove", function (e) { pointerReadout(e.target, e.clientX, e.clientY); });
-  $("s-graphs").addEventListener("mouseleave", hideReadout);
-  ["touchstart", "touchmove"].forEach(function (name) {
-    $("s-graphs").addEventListener(name, function (e) {
-      if (e.touches.length) pointerReadout(e.target, e.touches[0].clientX, e.touches[0].clientY);
-    }, {passive: true});
+  // the readout under the mouse works in both graph areas: Compare ("s-graphs") and the one sensor of All sensors ("o-graphs")
+  ["s-graphs", "o-graphs"].forEach(function (id) {
+    var area = $(id);
+    area.addEventListener("mousemove", function (e) { pointerReadout(e.target, e.clientX, e.clientY); });
+    area.addEventListener("mouseleave", hideReadout);
+    ["touchstart", "touchmove"].forEach(function (name) {
+      area.addEventListener(name, function (e) {
+        if (e.touches.length) pointerReadout(e.target, e.touches[0].clientX, e.touches[0].clientY);
+      }, {passive: true});
+    });
+    area.addEventListener("touchend", hideReadout);
+    area.addEventListener("keydown", keyReadout);
+    area.addEventListener("focusout", hideReadout);
   });
-  $("s-graphs").addEventListener("touchend", hideReadout);
-  $("s-graphs").addEventListener("keydown", keyReadout);
-  $("s-graphs").addEventListener("focusout", hideReadout);
   document.querySelector(".s-main").addEventListener("scroll", hideReadout);
   window.addEventListener("resize", function () { hideReadout(); drawHistory(); });
   window.addEventListener("hashchange", function () {      // somebody typed another address
     var typed = readHash(location.hash);
     mode = typed.mode || DEFAULT_MODE; picks = typed.picks; range = typed.range || DEFAULT_RANGE;
+    one = null;
+    if (mode === "all") { one = (picks || [])[0] || null; picks = null; }
     if (typed.mode) showTab("sensors");
   });
   $("records-box").addEventListener("mouseenter", function () { holdRecords = true; });

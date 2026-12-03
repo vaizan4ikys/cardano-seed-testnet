@@ -564,7 +564,42 @@ class PageSensorsTest(unittest.TestCase):
         self.assertIn('id="s-mode"', bar)
         self.assertIn('id="s-ranges"', bar)
         self.assertRegex(page, r"\.s-bar \{ position: sticky; top: 0;")
-        self.assertNotIn('id="chartbox"', page)          # the old single graph: a click on a card opens Compare
+        self.assertNotIn('id="chartbox"', page)
+
+    def page(self):
+        with open(PAGE, encoding="utf-8") as f:
+            return f.read()
+
+    def test_a_click_on_a_card_shows_that_one_sensor_on_the_same_page(self):
+        page = self.page()
+        self.assertIn('id="s-one"', page)                        # the graph and numbers of the one sensor, above the sites
+        self.assertIn('selectOne(card.getAttribute("data-key"))', page)
+        self.assertNotIn('openInCompare(card.getAttribute', page)   # a card no longer jumps to Compare
+        self.assertIn('id="o-compare"', page)                    # ... but there is a button for it
+
+    def test_every_site_is_a_block_of_its_own(self):
+        page = self.page()
+        self.assertIn('class=\\"site-block "', page)             # All sensors
+        self.assertIn('class=\\"pick-group "', page)             # the list of Compare
+        self.assertRegex(page, r"\.site-block \{[^}]*border-top: 5px solid var\(--sector\)")
+
+    def test_text_sizes_of_sensors_trust_and_details(self):
+        """Text is 16 px, tables and labels 15 px at least (the Overview is not in this part of the style sheet)."""
+        page = self.page()
+        css = page[page.index("/* ---- Sensors, Trust and Details"):page.index("  .empty { color")]
+        sizes = [int(float(n)) for n in re.findall(r"font-size: ([\d.]+)px", css)]
+        self.assertGreater(len(sizes), 30)
+        self.assertGreaterEqual(min(sizes), 15)
+        self.assertIn(":is(#tab-sensors, #tab-trust, #tab-details) { font-size: 16px;", css)
+
+
+class PageTrustTest(unittest.TestCase):
+    def test_the_list_text_says_only_what_is_true(self):
+        """KNOWN-ISSUES.md item 2: the contract refuses only the receipt; the data of a refused gateway can still be on the chain."""
+        with open(PAGE, encoding="utf-8") as f:
+            page = f.read()
+        self.assertNotIn("never reaches the chain", page.split("<h2>Who may send data?</h2>")[1].split("</section>")[0])
+        self.assertIn("Only gateways on the list get a receipt from the contract", page)
 
 
 class PageStatusTest(unittest.TestCase):
@@ -1318,8 +1353,10 @@ class DockerRunnerTest(unittest.TestCase):
                 result = refill.docker_runner(lambda: "Pool-1-container", 42, "/tmp/p0n", timeout)()
             finally:
                 os.environ["PATH"] = path
-            args = open(log).read().split() if os.path.exists(log) else []
-            return result, args
+            if not os.path.exists(log):
+                return result, []
+            with open(log) as f:
+                return result, f.read().split()
 
     def test_it_runs_the_script_of_sites_sh_in_the_container(self):
         result, args = self.run_with('echo "$@" > LOG\necho "TOPUP not needed: every wallet has enough"\n')
@@ -1425,6 +1462,7 @@ class PageControlTest(unittest.TestCase):
     def test_page_and_server_agree(self):
         page = self.page()
         self.assertIn('var CONTROL_HEADER = "%s";' % server.CONTROL_HEADER, page)
+        self.assertIn('req.open("POST", "/api/refill");', page)          # the refill button sends the same header
         self.assertEqual(sorted(re.findall(r'\{action: "([a-z-]+)"', page)), sorted(control.ACTIONS))
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed")
