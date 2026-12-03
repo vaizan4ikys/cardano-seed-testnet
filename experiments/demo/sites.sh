@@ -46,7 +46,9 @@
 # The buttons of the page ("Stop sensors", "Disconnect", for each site in the Overview) write flag files into
 # /tmp/sites-logs/control (pipeline/control.py): <site id>.sensors-stopped stops the sensors of a site,
 # <site id>.offline keeps its gateway from sending. start and stop remove all of them.
-# Needs: pipeline/sensor.py --prefix / --kinds, pipeline/server.py --only-listed (the page code of the same branch).
+# Needs: pipeline/sensor.py --prefix / --kinds, pipeline/server.py --only-listed / --refill (the page code of the same branch).
+# The page's "Refill balances" button (Details view) does what topup does, started by the page server on the chain host
+# with docker exec; it needs the scripts in the container, which setup and topup put there.
 # Money: a site sends one batch per 10 s, about 0.0126 ADA each: 5,000 ADA last about 6 weeks. setup and topup (and
 # dashboard.sh start) fill the wallets; start does not. The page warns when a wallet has less than about a day left.
 #
@@ -462,11 +464,12 @@ choose_run() {
 # start_server: the page server with the site file; only the sites of the file are shown. --copy-dir = the outboxes of
 # the gateways (every run): "Check" on the page compares their batch files with the chain. The single quotes keep the
 # wildcards for the server, which looks for the folders at every check. --control-dir switches the page's buttons on;
-# --site-outbox tells the server where to count the readings that wait at a disconnected gateway.
+# --site-outbox tells the server where to count the readings that wait at a disconnected gateway; --refill gives the
+# page its "Refill balances" button (the server runs p1-topup.sh in the container, the same script as "topup").
 start_server() {
   local cmd letter id _rest
   cmd="python3 -u server.py --port $PORT --gateways-file sites.json --only-listed --silent-after $SILENT"
-  cmd="$cmd --kupo $KUPO_URL --copy-dir '$RUNPREFIX-*/outbox*' --control-dir $CONTROL_DIR"
+  cmd="$cmd --kupo $KUPO_URL --copy-dir '$RUNPREFIX-*/outbox*' --control-dir $CONTROL_DIR --refill"
   while IFS="|" read -r letter id _rest; do
     cmd="$cmd --site-outbox $id=$RUN/outbox$letter"
   done <<EOF

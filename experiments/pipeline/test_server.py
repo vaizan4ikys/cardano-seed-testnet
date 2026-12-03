@@ -33,6 +33,7 @@ import gateway
 import layout
 import reader
 import record_check
+import refill
 import sensor
 import sensor_stats
 import server
@@ -1157,6 +1158,239 @@ class SitesButtonsTest(unittest.TestCase):
             Kupo.known.append("ab" * 32)
             self.assertEqual(ask(run), "3 yes")
             self.assertEqual(ask(os.path.join(d, "gone")), "0 no")
+
+
+# ---------------------------------------------------------------- the refill button (refill.py, POST /api/refill)
+
+ADA = 1000000
+SITE_NAMES = {"addr_vin": "Vineyard", "addr_sol": "Solar plant"}
+
+
+class FakeWalletKupo:
+    """Kupo as far as Wallets asks: the coins of an address. A wallet holds one coin to pay with and the collateral coin."""
+
+    def __init__(self, ada_by_address):
+        self.coins = {a: [{"value": {"coins": ada * ADA + 2 * ADA, "assets": {}}},
+                          {"value": {"coins": reader.COLL_LOVELACE, "assets": {}}}] for a, ada in ada_by_address.items()}
+        self.unreadable = set()
+
+    def add_coin(self, address, ada):
+        self.coins[address].append({"value": {"coins": ada * ADA, "assets": {}}})
+
+    def _get(self, path):
+        address = path.split("/matches/")[1].split("?")[0]
+        if address in self.unreadable:
+            raise OSError("kupo is down")
+        return self.coins[address], {}
+
+
+class RefillCase(unittest.TestCase):
+    """A Refill with a stand-in for the top-up script and a fake Kupo; the clock only moves when it sleeps."""
+
+    def setUp(self):
+        self.kupo = FakeWalletKupo({"addr_vin": 1203, "addr_sol": 4900})
+        self.wallets = reader.Wallets(self.kupo, list(SITE_NAMES), log=lambda m: None)
+        self.now = 1000.0
+        self.logs = []
+        self.script_output = ("wallet C: 1203.000000 ADA left for paying: gets 3797 ADA\n"
+                              "TOPUP done: wallet(s) C, 3797.000000 ADA in all, fee 0.17 ADA (transaction ab12)")
+        self.script_code = 0
+        self.runs = 0
+
+    def run_script(self):
+        """The stand-in for p1-topup.sh: pays 3,797 ADA to the Vineyard wallet."""
+        self.runs += 1
+        if self.script_code == 0:
+            self.kupo.add_coin("addr_vin", 3797)
+        return self.script_code, self.script_output
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def make(self, runner=None):
+        return refill.Refill(runner or self.run_script, self.wallets.balances, SITE_NAMES, clock=lambda: self.now,
+                             sleep=self.sleep, log=self.logs.append)
+
+    def refill(self, refiller):
+        refiller.start()
+        refiller.thread.join(10)
+        return refiller.status()
+
+
+class RefillTest(RefillCase):
+    def test_a_low_wallet_is_filled_and_the_new_balance_is_shown(self):
+        status = self.refill(self.make())
+        self.assertEqual(status["state"], "done")
+        self.assertEqual(status["message"], "Refill done.")
+        self.assertEqual(status["lines"], ["Vineyard: filled up from 1,203 to 4,998 ADA", "Solar plant: 4,900 ADA, nothing added"])
+        self.assertEqual(status["finished"], self.now)
+
+    def test_nothing_to_do(self):
+        self.kupo.coins = FakeWalletKupo({"addr_vin": 4900, "addr_sol": 4900}).coins
+        status = self.refill(self.make(lambda: (0, "wallet C: enough, nothing to do\nTOPUP not needed: every wallet has enough")))
+        self.assertEqual((status["state"], status["message"]), ("done", "All wallets are full, nothing to do."))
+        self.assertEqual(status["lines"], ["Vineyard: 4,900 ADA, nothing added", "Solar plant: 4,900 ADA, nothing added"])
+
+    def test_kupo_is_behind_the_script_and_catches_up(self):
+        refiller = self.make(lambda: (0, self.script_output))     # the script has paid, but Kupo shows it 6 seconds later
+        shown_at = self.now + 6
+        def sleep(seconds):
+            self.sleep(seconds)
+            if self.now >= shown_at and len(self.kupo.coins["addr_vin"]) == 2:
+                self.kupo.add_coin("addr_vin", 3797)
+        refiller.sleep = sleep
+        status = self.refill(refiller)
+        self.assertEqual(status["lines"][0], "Vineyard: filled up from 1,203 to 4,998 ADA")
+
+    def test_kupo_never_shows_the_money_so_the_wait_ends(self):
+        status = self.refill(self.make(lambda: (0, self.script_output)))
+        self.assertEqual(status["state"], "done")
+        self.assertGreaterEqual(self.now, 1000 + refill.KUPO_WAIT_S)
+        self.assertEqual(status["lines"][0], "Vineyard: 1,203 ADA, nothing added")
+
+    def test_the_script_fails(self):
+        self.script_code = 1
+        self.script_output = "wallet C: 1203 ADA left\nthe genesis wallet utxo1 is too small: 10.0 ADA, needed 3797.0 ADA"
+        status = self.refill(self.make())
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["message"], "The refill did not work: the genesis wallet utxo1 is too small: 10.0 ADA, needed 3797.0 ADA")
+        self.assertEqual(status["lines"][0], "Vineyard: 1,203 ADA, nothing added")
+
+    def test_the_script_is_not_in_the_container(self):
+        self.script_code = refill.SCRIPT_MISSING
+        self.script_output = "bash: /tmp/p0-scripts/p1-topup.sh: No such file or directory"
+        status = self.refill(self.make())
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("sites.sh topup once", status["message"])
+
+    def test_an_error_never_leaves_it_running(self):
+        def broken():
+            raise RuntimeError("no pool 1 container found")
+        status = self.refill(self.make(broken))
+        self.assertEqual((status["state"], status["message"]), ("failed", "The refill did not work: no pool 1 container found"))
+
+    def test_an_unreadable_wallet_is_said(self):
+        self.kupo.unreadable.add("addr_sol")
+        status = self.refill(self.make())
+        self.assertEqual(status["lines"][1], "Solar plant: the balance could not be read")
+
+    def test_a_second_click_while_it_runs_starts_nothing(self):
+        release = threading.Event()
+        def slow():
+            release.wait(10)
+            return self.run_script()
+        refiller = self.make(slow)
+        self.assertEqual(refiller.start()["state"], "running")
+        self.assertEqual(refiller.start()["state"], "running")
+        release.set()
+        refiller.thread.join(10)
+        self.assertEqual((self.runs, refiller.status()["state"]), (1, "done"))
+        self.assertEqual(refiller.start()["state"], "running")          # when it is over, the next one may start
+        refiller.thread.join(10)
+        self.assertEqual(self.runs, 2)
+
+    def test_the_balances_are_read_now_and_a_failure_is_none(self):
+        self.kupo.unreadable.add("addr_sol")
+        self.assertEqual(self.wallets.balances(), {"addr_vin": 1203.0, "addr_sol": None})
+
+    def test_the_numbers_are_those_of_the_script_and_of_sites_sh(self):
+        with open(os.path.join(DEMO, "in-container", "p1-topup.sh")) as f:
+            script = f.read()
+        self.assertIn("TOPUP_BELOW=${TOPUP_BELOW:-%d000000}" % refill.TOPUP_BELOW_ADA, script)
+        self.assertIn("TOPUP_TO=${TOPUP_TO:-%d000000}" % refill.TOPUP_TO_ADA, script)
+        with open(os.path.join(DEMO, "sites.sh")) as f:
+            self.assertIn("SCRIPTS_IN_CTR=" + os.path.dirname(refill.TOPUP_SCRIPT), f.read())
+
+
+class DockerRunnerTest(unittest.TestCase):
+    """docker_runner with a stand-in for the docker program: it writes down what it was asked and prints a line."""
+
+    def run_with(self, body, timeout=10):
+        """Runs the runner with a `docker` made of this shell text (the word LOG stands for the file of the arguments)."""
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "args")
+            with open(os.path.join(d, "docker"), "w") as f:
+                f.write("#!/bin/sh\n" + body.replace("LOG", log))
+            os.chmod(os.path.join(d, "docker"), 0o755)
+            path = os.environ["PATH"]
+            os.environ["PATH"] = d + os.pathsep + path
+            try:
+                result = refill.docker_runner(lambda: "Pool-1-container", 42, "/tmp/p0n", timeout)()
+            finally:
+                os.environ["PATH"] = path
+            args = open(log).read().split() if os.path.exists(log) else []
+            return result, args
+
+    def test_it_runs_the_script_of_sites_sh_in_the_container(self):
+        result, args = self.run_with('echo "$@" > LOG\necho "TOPUP not needed: every wallet has enough"\n')
+        self.assertEqual(result, (0, "TOPUP not needed: every wallet has enough"))
+        self.assertEqual(args, ["exec", "-e", "P0_DIR=/tmp/p0n", "Pool-1-container", "bash",
+                                "/tmp/p0-scripts/p1-topup.sh", "42"])
+
+    def test_the_exit_code_and_both_outputs_come_back(self):
+        result, _ = self.run_with("echo out\necho err >&2\nexit 3\n")
+        self.assertEqual(result[0], 3)
+        self.assertEqual(sorted(result[1].split()), ["err", "out"])
+
+    def test_a_script_that_takes_too_long(self):
+        result, _ = self.run_with("sleep 5\n", timeout=0.3)
+        self.assertEqual(result[0], 124)
+
+
+@contextlib.contextmanager
+def serving_refill(rd, refiller):
+    """Like serving(), with the refill button."""
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(rd, os.devnull, refiller=refiller))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        yield "http://127.0.0.1:%d" % httpd.server_address[1]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+class RefillEndpointTest(RefillCase):
+    def post(self, url, header=True):
+        headers = {server.CONTROL_HEADER: "1"} if header else {}
+        request = urllib.request.Request(url + "/api/refill", data=b"{}", headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=5) as r:
+                return r.status, json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            e.close()
+            return e.code, None
+
+    def reader(self):
+        return reader.Reader(FakeKupo(), FakeTip(), gateways=SITES, clock=FakeClock(NOW), log=lambda m: None)
+
+    def test_the_button_starts_a_refill_and_the_state_shows_it(self):
+        refiller = self.make()
+        with serving_refill(self.reader(), refiller) as url:
+            self.assertEqual(get_json(url + "/api/state")["refill"]["state"], "idle")
+            code, answer = self.post(url)
+            self.assertEqual((code, answer["state"]), (200, "running"))
+            refiller.thread.join(10)
+            shown = get_json(url + "/api/state")["refill"]
+            self.assertEqual((shown["state"], shown["message"]), ("done", "Refill done."))
+            self.assertEqual(shown["lines"][0], "Vineyard: filled up from 1,203 to 4,998 ADA")
+
+    def test_it_needs_the_control_header(self):
+        with serving_refill(self.reader(), self.make()) as url:
+            self.assertEqual(self.post(url, header=False), (403, None))
+        self.assertEqual(self.runs, 0)
+
+    def test_without_the_option_there_is_no_button(self):
+        with serving(self.reader()) as url:
+            self.assertIsNone(get_json(url + "/api/state")["refill"])
+            self.assertEqual(self.post(url), (404, None))
+
+    def test_the_option_of_the_server_and_of_sites_sh(self):
+        done = subprocess.run([sys.executable, os.path.join(server.HERE, "server.py"), "--help"],
+                              capture_output=True, text=True, timeout=30)
+        self.assertIn("--refill", done.stdout)
+        done = subprocess.run(["bash", os.path.join(DEMO, "sites.sh"), "start", "--dry-run"], capture_output=True,
+                              text=True, timeout=60, env=dict(os.environ, CHAIN_HOST="local"))
+        self.assertIn("--refill", done.stdout.replace("\\", ""))
 
 
 # ---- what the page says about the buttons

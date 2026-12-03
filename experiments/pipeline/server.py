@@ -13,12 +13,15 @@
                   POST /api/demo  the demo script tells the page which step of the live demo is running
                   POST /api/control  a button of the page: stop or resume the sensors of a site, disconnect it from
                   the blockchain or reconnect it (control.py; only with --control-dir)
+                  POST /api/refill   the "Refill balances" button: fill up the gateway wallets that run low, with the
+                  top-up script inside pool 1's container (refill.py; only with --refill)
 
 Runs on the chain VM (seedvm). Reads: page.html, logo.png, gateways.json or sites.json (gateway id -> wallet address,
 and for a site its name, region and sector; --gateways-file), Kupo over HTTP, the node tip through `docker exec`,
 and for /api/check the batch files in the folders of --copy-dir. With --control-dir it also reads the outboxes of
 --site-outbox (how many readings wait at a gateway) and writes one thing: the flag files of the buttons in the control
-folder. Without it, it writes nothing.
+folder. With --refill it also starts the top-up script inside pool 1's container (`docker exec`, the keys stay there).
+Without these two options it writes nothing.
 Environment: KUPO_URL = default of --kupo.
 
   python3 server.py                          # on seedvm: Kupo at http://10.150.0.71:1442, page on 127.0.0.1:8080
@@ -43,6 +46,7 @@ from typing import Any, Dict, List, Sequence, Tuple, Type
 import control
 import reader
 import record_check
+import refill
 import sensor_stats
 
 HERE = os.path.dirname(os.path.abspath(__file__))     # page.html, logo.png and gateways.json are looked up here
@@ -54,7 +58,7 @@ WALLET_POLL_S = 15.0                                   # seconds between reads o
 DEMO_TABS = ("", "sensors", "trust", "details")        # the tabs a demo step may switch the page to
 DEMO_STATES = ("running", "done", "finished", "off")   # off = no demo strip on the page
 DEMO_MAX_BODY = 4096                                   # bytes: a status is a few short texts
-CONTROL_HEADER = "X-CyberTel-Control"                  # POST /api/control needs this header with the value "1". A page
+CONTROL_HEADER = "X-CyberTel-Control"                  # POST /api/control and /api/refill need this header with the value "1". A page
                                                        # of another web site cannot send it: the browser asks the
                                                        # server first, and this server does not allow it
 CONTROL_MAX_BODY = 256                                 # bytes: a site id and an action
@@ -130,13 +134,16 @@ def check_answer(rd: reader.Reader, query: Dict[str, List[str]], copy_dirs: Sequ
     return record_check.check_record(txid, copy_dirs, rd.kupo, rd.batch_hash(txid))
 
 
-def state_answer(rd: reader.Reader, demo: DemoStatus, controls: control.Controls | None) -> Dict[str, Any]:
+def state_answer(rd: reader.Reader, demo: DemoStatus, controls: control.Controls | None,
+                 refiller: refill.Refill | None = None) -> Dict[str, Any]:
     """The answer of /api/state: the reader's state and the demo status. With the buttons, the row of every site that
     may be controlled also has "control" (control.Controls.report), and a site that is without data because of a
-    button gets no "no data" issues."""
+    button gets no "no data" issues. "refill" is the status of the refill button (refill.Refill.status), or None
+    when the server has no such button."""
     reports = controls.reports() if controls else {}
     state = rd.state(expected_silent={site for site, report in reports.items() if control.is_quiet(report)})
     state["demo"] = demo.get()
+    state["refill"] = refiller.status() if refiller else None
     for row in state["gateways"]:
         if row["name"] in reports:
             row["control"] = reports[row["name"]]
@@ -154,11 +161,13 @@ def control_answer(controls: control.Controls, body: bytes) -> Dict[str, Any]:
 
 
 def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = None, copy_dirs: Sequence[str] = (),
-                 controls: control.Controls | None = None) -> Type[BaseHTTPRequestHandler]:
+                 controls: control.Controls | None = None,
+                 refiller: refill.Refill | None = None) -> Type[BaseHTTPRequestHandler]:
     """HTTP handler class serving GET / (page), /logo.png (the logo on it), /api/state (JSON for the page),
     /api/history (graphs and statistics), /api/check (one record: copy and chain), /health (short status),
-    POST /api/demo (the step of the live demo; a new, empty DemoStatus when none is given) and POST /api/control (the
-    buttons; "not found" when controls is None).
+    POST /api/demo (the step of the live demo; a new, empty DemoStatus when none is given), POST /api/control (the
+    failure buttons; "not found" when controls is None) and POST /api/refill (the refill button; "not found" when
+    refiller is None).
     copy_dirs = folders (wildcards allowed) with the gateways' batch files."""
     demo = demo or DemoStatus()
     class Handler(BaseHTTPRequestHandler):
@@ -201,7 +210,7 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
             elif path == "/logo.png":
                 self._send_file(LOGO_PATH, "image/png")
             elif path == "/api/state":
-                self._send_json(state_answer(rd, demo, controls))
+                self._send_json(state_answer(rd, demo, controls, refiller))
             elif path == "/api/history":
                 self._send_answer(lambda query: history_answer(rd, query))
             elif path == "/api/check":
@@ -233,6 +242,8 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
                 self._post_demo()
             elif path == "/api/control" and controls:
                 self._post_control()
+            elif path == "/api/refill" and refiller:
+                self._post_refill()
             else:
                 self._send(404, b"not found", "text/plain")
 
@@ -247,9 +258,20 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
                 return
             self._send(200, b"ok", "text/plain")
 
+        def _control_allowed(self):
+            """True when the request has the control header; else a 403 is sent."""
+            if self.headers.get(CONTROL_HEADER) == "1":
+                return True
+            self._send(403, ("the header %s is missing" % CONTROL_HEADER).encode(), "text/plain")
+            return False
+
+        def _post_refill(self):
+            """Start a refill (nothing happens when one runs already) and answer with its status."""
+            if self._control_allowed() and self._body(CONTROL_MAX_BODY) is not None:
+                self._send_json(refiller.start())
+
         def _post_control(self):
-            if self.headers.get(CONTROL_HEADER) != "1":
-                self._send(403, ("the header %s is missing" % CONTROL_HEADER).encode(), "text/plain")
+            if not self._control_allowed():
                 return
             body = self._body(CONTROL_MAX_BODY)
             if body is None:
@@ -276,6 +298,14 @@ def parse_site_outbox(text: str) -> Tuple[str, str]:
     if not (site and sign and folder):
         raise argparse.ArgumentTypeError("write it as ID=FOLDER, not %r" % text)
     return site, folder
+
+
+def make_refiller(a: argparse.Namespace, gateways: Dict[str, reader.Site], wallets: reader.Wallets) -> refill.Refill:
+    """The refill button for the wallets of the gateway file: the top-up script runs in pool 1's container."""
+    work_dir = reader.DEFAULT_REGISTRY_DIR if a.registry_dir == "none" else a.registry_dir     # P0_DIR: where the keys are
+    runner = refill.docker_runner(reader.DockerTip(a.container, a.magic).container_name, a.magic, work_dir)
+    labels = {site["address"]: site.get("name") or gw_id for gw_id, site in gateways.items()}
+    return refill.Refill(runner, wallets.balances, labels, log=reader.default_log)
 
 
 def main() -> None:
@@ -316,6 +346,10 @@ def main() -> None:
                     help="folder for the flag files of the page's buttons (stop sensors, disconnect), the one that "
                          "sensor.py --pause-file and gateway.py --offline-file look into; without it the page has no "
                          "buttons")
+    ap.add_argument("--refill", action="store_true",
+                    help="the page gets a \"Refill balances\" button: it runs the top-up script (p1-topup.sh, copied "
+                         "into pool 1's container by demo/sites.sh) there with docker exec, for the wallets of "
+                         "--gateways-file; the keys stay in the container")
     ap.add_argument("--site-outbox", action="append", default=[], type=parse_site_outbox, metavar="ID=FOLDER",
                     help="outbox of the gateway of a site, so the page can say how many readings wait there; may be "
                          "given more than once (only used with --control-dir)")
@@ -352,7 +386,9 @@ def main() -> None:
     controls = (control.Controls(a.control_dir, gateways, dict(a.site_outbox), rd.sequence_numbers)
                 if a.control_dir else None)
     print("buttons: %s" % ("flag files in %s" % a.control_dir if controls else "none (no --control-dir)"), flush=True)
-    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(rd, a.page, DemoStatus(), a.copy_dir, controls))
+    refiller = make_refiller(a, gateways, wallets) if a.refill else None
+    print("refill button: %s" % ("on (docker exec in pool 1's container)" if refiller else "none (no --refill)"), flush=True)
+    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(rd, a.page, DemoStatus(), a.copy_dir, controls, refiller))
     httpd.daemon_threads = True
 
     def shutdown(signum, frame):        # httpd.shutdown() blocks, so it runs in its own thread

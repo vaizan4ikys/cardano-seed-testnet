@@ -255,11 +255,15 @@ class DockerTip:
                 return name
         raise RuntimeError("no pool 1 container found")
 
-    def get(self) -> Dict[str, Any]:
-        """Ask the node for its tip. Raises RuntimeError when docker or cardano-cli fails."""
+    def container_name(self) -> str:
+        """Name of pool 1's container: the one given, else the one found with docker ps (and remembered)."""
         if not self.container:
             self.container = self._find()
-        cmd = ["docker", "exec", self.container, "cardano-cli", "conway", "query", "tip",
+        return self.container
+
+    def get(self) -> Dict[str, Any]:
+        """Ask the node for its tip. Raises RuntimeError when docker or cardano-cli fails."""
+        cmd = ["docker", "exec", self.container_name(), "cardano-cli", "conway", "query", "tip",
                "--socket-path", "/node.socket", "--testnet-magic", str(self.magic)]
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout)
@@ -498,13 +502,29 @@ class Wallets:
         self.reports: Dict[str, Dict[str, Any]] = {}
         self.error: Optional[str] = None
 
+    def _read(self, address: str) -> Dict[str, Any]:
+        """Ask Kupo for the coins of one wallet and keep its new report."""
+        coins, _ = self.kupo._get("/matches/" + address + "?unspent")
+        self.reports[address] = wallet_report(coins)
+        return self.reports[address]
+
+    def balances(self) -> Dict[str, Optional[float]]:
+        """Read every wallet now (not the report of the last poll): address -> ADA left for paying, None for a
+        wallet that Kupo could not give."""
+        out: Dict[str, Optional[float]] = {}
+        for address in self.addresses:
+            try:
+                out[address] = self._read(address)["ada"]
+            except Exception:
+                out[address] = None
+        return out
+
     def poll(self) -> bool:
         """Read every wallet. Returns True when all were read; one that could not be read keeps its last report."""
         error = None
         for address in self.addresses:
             try:
-                coins, _ = self.kupo._get("/matches/" + address + "?unspent")
-                self.reports[address] = wallet_report(coins)
+                self._read(address)
             except Exception as e:
                 error = str(e)
         if error and not self.error:
