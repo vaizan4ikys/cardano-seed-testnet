@@ -2,7 +2,7 @@
 
 File reviewed: [`experiments/pipeline/page.html`](../experiments/pipeline/page.html) (HTML and JavaScript read; the page was not run). Nothing is changed; each item has a proposed fix. Most important first. Line numbers refer to `page.html`.
 
-*Note, 20 November 2026: this review is of the page as it was then, with small tabs. The page now has three big view buttons (Sensors, Trust, Details) and a live-demo box ("Live demo - step N of 4"); see the [demo README](../experiments/demo/README.md). Where the items below say "Sensors tab", read "Sensors view". The line numbers no longer match.*
+*Note, 20 November 2026: this review is of the page as it was then, with small tabs. The page has changed a lot since (3 December 2026): four big view buttons on the left (Overview, Sensors, Trust, Details), no header, a box "Live demo - step N of 4" while a demo runs, and no "Verify", "Settling n / 60" or "Approved gateways n of m" any more (Trust says "Final: N. Waiting: M records" and has a Check panel); see the [demo README](../experiments/demo/README.md). Most items below are about the old page, so read them as history. The line numbers no longer match.*
 
 1. **"Readings stored permanently" shows 0 for the first 5 minutes** (lines 103, 225). It counts only final batches, but the Sensors tab already shows readings that are on the chain. A viewer sees values moving and "0 stored permanently" and thinks something is broken. The page does not say why. *Fix:* rename to "Readings final (60 blocks deep)", add a small second line "readings in a block, not yet final: N", and a tooltip "a batch becomes final about 5 minutes after it is written".
 

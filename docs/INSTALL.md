@@ -361,8 +361,8 @@ cd ~/cardano-seed-testnet
 It runs the preflight and starts the page server, gateway GW01 and its 10 sensors, and ends with `READY`. Everything keeps running.
 Then open <http://127.0.0.1:8088> in the browser of your PC or Mac. (Before `--prepare` has started the page server, the browser says that the connection was refused: normal.)
 
-*You should see:* the page "Sensor data on the blockchain" with the header "Sensors live / Readings stored permanently / Approved gateways",
-three big buttons (Sensors, Trust, Details), the box "No demo running", gateway GW01 "Approved" and sensor cards with moving numbers ("Sensors live 10 of 10").
+*You should see:* the page "CyberTel - sensor data on a private blockchain" with four big buttons on the left (Overview, Sensors, Trust, Details), the Overview with the tiles ("Sensors live 10 of 10"),
+no box "Live demo", gateway GW01 "Approved" in the view Trust and sensor cards with moving numbers in the view Sensors.
 Wait about 5 minutes: then the first batches are "Final" and "Readings stored permanently" shows a number.
 
 Now the live part of the presentation (about 1.5 to 2 minutes). Nobody presses a key:
