@@ -11,6 +11,7 @@ back through Kupo, and `page.html` shows it. The whole thing is started and show
   outbox against the chain.
 * [The web page](#the-web-page) and its server.
 * [The failure buttons](#the-failure-buttons-controlpy): stop a site's sensors, or disconnect a site from the chain. Code: `control.py`.
+* [The refill button](#the-refill-button-refillpy) (`refill.py`) and [the change-a-copy button of the Check panel](#change-one-value-in-the-copy-tamperpy) (`tamper.py`).
 
 ## Cardano metadata rules that shape the layout
 
@@ -213,10 +214,32 @@ The view Details has a balance column for the gateway wallets (ADA left for payi
   after `sites.sh setup` or `sites.sh topup`; if it is not, the page says so.
 * **Option:** `server.py --refill` (`sites.sh start` sets it). Without it there is no button, `refill` in `/api/state` is `null` and `POST /api/refill` answers 404.
 * **The request:** `POST /api/refill` with the header `X-CyberTel-Control: 1` (403 without). It starts a refill and answers at once with the status; a second click while one runs starts nothing.
-* **`refill` in `/api/state`:** `{"state": "idle" | "running" | "done" | "failed", "message", "lines", "finished"}`. `lines` has one text per wallet ("Vineyard: filled up
+* **`refill` in `/api/state`:** `{"state": "idle" | "running" | "done" | "unneeded" | "failed", "message", "lines", "finished"}`. `idle` = nothing was started since the server began;
+  `unneeded` = every wallet was full, nothing was done (the page shows no box for `idle` and `unneeded`). `lines` has one text per wallet ("Vineyard: filled up
   from 1,203 to 4,998 ADA"). The balances are read from Kupo before and after the script, and again for up to 30 s after it until the filled wallets show their new money.
   "Balance" is the money left for paying: the 5 ADA collateral coin and the 2 ADA that each coin keeps are not counted, so a wallet filled to 5,000 ADA shows about 4,998.
 * **Tests:** `test_server.py` (`RefillTest`, `DockerRunnerTest`, `RefillEndpointTest`) with stand-ins for Kupo and the script. Not tested: a refill on a real chain.
+
+## Change one value in the copy (`tamper.py`)
+
+The Check panel of the view Trust compares the gateway's saved copy of a record with the record on the chain (`record_check.py`). The button **Change one value in the copy**
+makes the comparison show something: it **really changes the gateway's batch file on its disk** (the file in its outbox that Check reads). The blockchain is never touched.
+
+* **Option:** `server.py --tamper-dir FOLDER` (`sites.sh start` sets it to `/tmp/sites-logs/tamper`). It needs `--copy-dir` (the outbox folders), and FOLDER must not be inside a `--copy-dir` or
+  `--site-outbox` folder (the server exits at start with a message): a saved original there would look like a second batch. Without the option `POST /api/tamper` answers 404, `tamper` in
+  `/api/state` is `null`, and the Check panel shows the buttons disabled with the text "started without --tamper-dir".
+* **The request:** `POST /api/tamper` with the header `X-CyberTel-Control: 1` (403 without) and a body `{"action": "change" | "restore", "txid": "<64 hex>"}` or `{"action": "restore-all"}`.
+  The answer is `{"changed": [txids]}`. 409 `not allowed: ...` when the rules below refuse, 400 for a bad body or txid, 500 when a file cannot be written.
+* **Change:** the server finds the batch file of the record (only inside the `--copy-dir` folders), and refuses unless (1) the record is on the chain, (2) the file is still the original (its sha256 is that of the
+  data read from the chain), (3) the gateway has finished with the batch: status `settling`, `final` or `sent`, never `pending` (a pending batch is sent again from the same file, and the gateway would
+  refuse a changed one because of its hash), and (4) the record is not changed already. Then it saves the original in FOLDER (`<txid>.orig` the bytes, `<txid>.json` where it belongs) and only then changes the file:
+  the value of the middle reading becomes 5 units higher, written in the compact form of the gateway. Files are written through a temporary file, so a crash leaves the old or the new bytes.
+* **Restore:** the saved bytes are written back, byte for byte, and the saved copy is removed; for a record that is not changed nothing happens. **Restore all** does it for every changed record.
+  The saved originals are on disk, so a restore also works after a restart of the server.
+* **When it is restored by itself:** when the server starts, and when it stops by SIGINT or SIGTERM (Ctrl-C, `sites.sh stop`). After `kill -9` or a power loss the file **stays changed** until the next start or a Restore.
+* **`tamper` in `/api/state`:** `{"changed": [txids whose copy is changed now]}`, or `null` without `--tamper-dir`.
+* **What it proves, and what it does not:** a normal copy can be edited and nobody sees it, and the check against the chain shows the difference. It does not prove that the sensor measured right.
+* **Tests:** `test_server.py` (`TamperTest`, `TamperAndGatewayTest`, `TamperEndpointTest`). Not tested: on the real VM.
 
 ## The gateway: from "sent" to "final"
 
@@ -314,27 +337,33 @@ python3 server.py --port 8088 --kupo http://<pool-1 container ip>:1442     # pag
 
 The server listens on `127.0.0.1` only (no login, no TLS): reach it from another machine through an ssh tunnel
 (`ssh -L 8088:127.0.0.1:8088 <user>@<vm>`), then open <http://127.0.0.1:8088>. `GET /api/state` gives the data, `GET /health` a short status.
-In normal use `../demo/demo.sh` starts it with the right options.
+In normal use `../demo/demo.sh` (the leader demo) or `../demo/sites.sh` (the dashboard, with all the buttons) starts it with the right options.
 
-The page has a header and three big view buttons, **Sensors**, **Trust** and **Details**; a button switches what is shown under the header:
+The page has four big view buttons on the left, **Overview**, **Sensors**, **Trust** and **Details**, with the connection to the chain (state, tip block, time of the data) under them. On the right a box
+"Live demo - step N of 4" appears while `demo.sh` posts a step. A button switches the view; the leader demo switches it by itself.
 
-* **Header:** *Sensors live* (sensors that are not silent, out of all seen), *Readings stored permanently* (readings in batches that are final), *Approved gateways*
-  (named gateways that are on the registry list, out of the named gateways), and the connection to the chain with the tip block.
+* **Overview (button, shown first):** a status line (one "OK. Everything works" line, or one line per site with a problem), four tiles (Sites active, Sensors live, Readings on the blockchain, Stored permanently
+  = readings in final batches), a panel for Agriculture and one for Energy, the table **Sites** (sensors live, last data, readings stored, status, and with `--control-dir` the column **Test a failure** with the buttons
+  Stop sensors and Disconnect), and the 5 latest records.
 * **Sensors (button):** a switch on top chooses between two views.
   * **All sensors** (shown first): one card per sensor and kind, grouped by gateway, with the latest value and a small curve. A card has a badge only when the sensor
-    is **Silent** or **Out of range**. Click a card to open that sensor in Compare.
+    is **Silent** or **Out of range**. **Click a card:** that one sensor's graph and numbers open above the cards, on the same page (**Close** hides it; **Compare with other sensors** opens it in Compare).
   * **Compare:** on the left every sensor with its latest value, grouped by site; click up to 6 of them. On the right one graph for each unit
     (never two scales in one graph) on a shared time axis, with the normal range of the simulator (`sensor.RANGES`) and the values under the mouse; ranges 5 min,
     30 min and all; a table with average, minimum, maximum, change, time outside the normal range, time with data, missing readings, soil time below 20 % and energy
     in kWh.
   * The view and the selection are kept in the address (`#m=all`, `#m=compare&s=VIN_001|soil_moisture,...&r=300`); older addresses (`#s=...&r=...`,
     `#VIN_001|soil_moisture`) open Compare.
-  * The switch (in Compare with the time range buttons next to it) stays at the top while the view or the graphs scroll.
-* **Trust (button):** *Who may send data?* is a table of the gateways with Approved / Not approved, batches and readings stored, time of the last data.
+  * The switch (in Compare and for one sensor with the time range buttons next to it) stays at the top while the view or the graphs scroll.
+* **Trust (button):** *Who may send data?* is a table of the gateways with Approved / Not approved ("gets no receipt"), batches and readings stored, time of the last data. The page marks a gateway by comparing its
+  wallet address with the registry list; it does not refuse a batch (see [KNOWN-ISSUES.md](../../KNOWN-ISSUES.md), item 1).
   *Is the stored data safe?* says how many records are final and how many are waiting (in a block, fewer than `--final-depth` blocks on top; with the time that takes,
-  measured from the node tip), and rolled back ones when there are any. **Check** next to a record compares the copy the gateway kept with the record on the chain
-  (see below).
-* **Details (button):** chain tip, Kupo status, server time, counts, size of the registry list; technical tables of the latest batches (the totals final / waiting once above the list, a depth bar for each batch, **Rolled back** and warnings such as "identity mismatch" on a single batch) and of the gateways (addresses, receipts).
+  measured from the node tip), and rolled back ones when there are any. Below it the 8 latest records and the Check panel: **Check** next to a record compares the copy the gateway kept with the record on the chain,
+  and with `--tamper-dir` the copy can be really changed and restored (see below).
+* **Details (button):** cards with the chain tip, Kupo status, server time, counts and the size of the registry list; the table of the gateways (wallet address, balance with a level sign, batches, readings, receipts) with
+  the button **Refill balances** (with `--refill`); the table of the 8 latest batches (a depth bar and the transaction id for each batch, **Rolled back** and warnings such as "identity mismatch" on a single batch, the
+  totals final / waiting above the list).
+  The level sign of a wallet is a coloured shape: green circle = enough, yellow triangle = less than 500 ADA left, red square = money for less than one day or no coin to pay with.
 
 **A wallet that runs out of money is shown.** Every batch costs its gateway a small fee. The server reads the coins of each listed wallet through Kupo
 (`/matches/<address>?unspent`, `reader.Wallets`) and uses the rules of `gw_utxos` (`../contract/in-container/p0-lib.sh`): the collateral coin (exactly 5 ADA, only lovelace)
@@ -349,14 +378,14 @@ gateway's wallet address (`reader.Registry`). So the page shows a revoke or an e
 
 The server option `--registry-dir DIR` (default `/tmp/p0n`) is the directory **inside pool 1's container** with `admin.addr`, `policy.id` and `token.hex`
 (they are written by `../contract/in-container/p0-admin.sh` and `p0-registry.sh`; the server reads them with `docker exec`). `--registry-dir none` switches the registry reading off:
-all badges then say "list unknown". Other options that matter: `--final-depth` (blocks until final, default 60), `--silent-after` (seconds until a sensor is silent, default 90; the demo uses 40),
+all badges then say "list unknown". Other options that matter: `--final-depth` (blocks until final, default 60), `--silent-after` (seconds until a sensor is silent, default 90; `sites.sh` uses 90, the leader demo 30),
 `--limits` (out-of-range limits), `--gateways-file` (see below, default `gateways.json`), `--only-listed`, `--container`, `--magic`, `--receipt-policy`.
 
 ### Check a record (`/api/check`) and the history (`/api/history`)
 
 `GET /api/check?txid=<64 hex>` gives one record twice, each read at that moment: `copy` = the batch file the gateway wrote (found through the `.tx` file next to it, or
 through the batch hash in its name while there is no `.tx` file yet) and `chain` = the metadata of the transaction read from Kupo. Each side is `{"ok": true, "gateway",
-"batch_no", "readings", "sha256"}` or `{"ok": false, "error"}`. The page compares them. "Change one value in the copy" changes the copy in the browser only.
+"batch_no", "readings", "sha256"}` or `{"ok": false, "error"}`. The page compares them. ("Change one value in the copy" changes the file on the gateway's disk through `POST /api/tamper`, see [below](#change-one-value-in-the-copy-tamperpy); `/api/check` itself only reads.)
 The server looks for copies only in the folders of `--copy-dir FOLDER` (wildcards allowed, may be repeated); `../demo/sites.sh` sets it to the outboxes of the sites
 (`/tmp/sites-run-*/outbox*`). Without it (for example the leader demo, `../demo/demo.sh`) the page says that the copy is not available. A copy is also not available
 after `/tmp` was emptied (a restart of the machine).
@@ -393,6 +422,7 @@ All older fields are unchanged. New:
   batch was signed by this gateway), `sensors_live` (of them, those that are not silent), `issues` (list of short
   texts) and `status`.
 * With `--control-dir`, the rows of the listed gateways also have `control` ([the failure buttons](#the-failure-buttons-controlpy)).
+* `refill`: the status of the refill button (`null` without `--refill`, see [the refill button](#the-refill-button-refillpy)). `tamper`: `{"changed": [...]}` or `null` without `--tamper-dir`.
 * Every row of `gateways` also has `wallet`: null (not read yet, or not a listed gateway) or `{"state": "ok"|"low"|"empty",
   "ada": money left for paying, "seconds_left", "text", "command"}` (`text` and `command` are null when all is well).
 * `status` is `issue` when `issues` is not empty, else `waiting` when the gateway has sent no batch yet, else `active`.

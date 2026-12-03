@@ -88,7 +88,8 @@ ssh -L 8080:127.0.0.1:8080 seedvm     # (use the same port you gave --port) then
 On seedvm port 8080 was already taken by another program on 12 November, so the live test used `--port 8088`.
 
 How the page decides:
-* Identity: the signer is the address of output #0 of the transaction; its name comes from `gateways.json`
+* Identity: the "signer" is the address of output #0 of the transaction (where that output is paid to; it is not proof of who signed, see
+  `../../KNOWN-ISSUES.md` item 1); its name comes from `gateways.json`
   (name -> address; GW01 = gwA, GW02 = gwB). The gateway id in the metadata is only shown as "says ...".
   A different name gives "identity mismatch", an address not in the file gives "unknown signer".
 * Depth in blocks: the node tip block (docker exec cardano-cli, every 2 s) at the moment a batch is first seen is its block.
