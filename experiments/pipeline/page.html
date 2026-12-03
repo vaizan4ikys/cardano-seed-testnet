@@ -321,6 +321,7 @@
   :is(#tab-sensors, #tab-trust, #tab-details) p.sub { font-size: 16px; margin: 0 0 12px; }
   :is(#tab-sensors, #tab-trust, #tab-details) th { font-size: 15px; text-transform: none; letter-spacing: 0; font-weight: 650; padding: 8px 10px; }
   :is(#tab-sensors, #tab-trust, #tab-details) td { padding: 12px 10px; }
+  :is(#tab-trust, #tab-details) td:first-child { white-space: nowrap; }
   :is(#tab-sensors, #tab-trust, #tab-details) .mono { font-size: 15px; }
   :is(#tab-sensors, #tab-trust, #tab-details) .small { font-size: 15px; }
   :is(#tab-sensors, #tab-trust, #tab-details) .badge { font-size: 15px; padding: 1px 10px; }
@@ -441,7 +442,7 @@
   .safe-line { margin: 6px 0 4px; font-size: 22px; }
   .safe-line b { font-size: 25px; }
   .safe-back { margin: 2px 0; font-weight: 650; color: var(--bad); }
-  .safe-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+  .safe-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; align-items: start; }
   .safe-grid h3 { margin-top: 12px; }
   .records td { padding: 12px 10px; }
   .records td.site { white-space: nowrap; }
@@ -1437,11 +1438,11 @@
     buildSites(s).forEach(function (site) { if (site.id) labels[site.id] = siteLabel(site); });
     var list = s.batches.slice(0, TRUST_RECORDS), wrong = list.some(recordProblem);     // a Status column only then
     checkRows = {};
-    setHtml("records-head", "<tr><th>Arrived (UTC)</th><th>Site</th><th class=\"num hide-narrow\">Readings</th>" + (wrong ? "<th>Status</th>" : "") + "<th></th></tr>");
+    setHtml("records-head", "<tr><th>Arrived (UTC)</th><th>Site</th><th class=\"num hide-narrow hide-mid\">Readings</th>" + (wrong ? "<th>Status</th>" : "") + "<th></th></tr>");
     setHtml("records-trust", list.map(function (b) {
       var who = labels[b.signer_name] || b.signer_name || UNKNOWN_SIGNER, time = clock(s.server_time - b.seen_age);
       checkRows[b.txid] = {who: who, time: time};
-      return "<tr data-tx=\"" + esc(b.txid) + "\"><td>" + time + "</td><td class=\"site\"><b>" + esc(who) + "</b></td><td class=\"num hide-narrow\">" + b.readings + "</td>" +
+      return "<tr data-tx=\"" + esc(b.txid) + "\"><td>" + time + "</td><td class=\"site\"><b>" + esc(who) + "</b></td><td class=\"num hide-narrow hide-mid\">" + b.readings + "</td>" +
         (wrong ? "<td>" + recordProblem(b) + "</td>" : "") + "<td class=\"num\"><button type=\"button\" class=\"btn\" data-tx=\"" + esc(b.txid) + "\">Check</button></td></tr>";
     }).join("") || "<tr><td colspan=\"5\" class=\"empty\">No records on the chain yet.</td></tr>");
     markPickedRecord();

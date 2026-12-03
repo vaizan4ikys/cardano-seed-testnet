@@ -36,7 +36,6 @@ with forged batches.
 
 | Where | Claim | Reality |
 |---|---|---|
-| `page.html:554` (Trust page) | a refused gateway's data "never reaches the chain" | only its receipt is refused |
 | `experiments/demo/README.md:16` | the same | the same |
 | `experiments/demo/README.md:408` | the page ignores transactions without a receipt | it does not |
 | `docs/FAQ.md:13` | the page shows only transactions with a receipt | it does not |
