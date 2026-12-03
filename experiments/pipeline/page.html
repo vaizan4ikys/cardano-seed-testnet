@@ -307,6 +307,7 @@
   .badge { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12.5px; font-weight: 600; margin-right: 4px; white-space: nowrap; }
   .b-ok { background: var(--ok-bg); color: var(--ok); } .b-warn { background: var(--warn-bg); color: var(--warn); }
   .b-bad { background: var(--bad-bg); color: var(--bad); } .b-info { background: var(--info-bg); color: var(--accent); }
+  .level { font-size: 18px; line-height: 1; margin-right: 8px; background: none; }  /* wallet level sign: a coloured shape only */
   .b-plain { background: var(--bar); color: var(--text); }
   .bar { display: inline-block; width: 110px; height: 8px; background: var(--bar); border-radius: 4px; overflow: hidden; vertical-align: middle; margin-right: 8px; }
   .bar.wide { width: 100%; max-width: 420px; height: 12px; border-radius: 6px; margin: 6px 0 2px; display: block; }
@@ -1582,13 +1583,17 @@
   }
 
   // ------------------------------------------------------------------ details tab
-  // the balance of a wallet (g.wallet of /api/state: ADA left for paying) with its level sign on the left: a shape and a
-  // word as well as a colour (circle = enough, triangle = running low, square = almost empty)
+  // the balance of a wallet (g.wallet of /api/state: ADA left for paying) with its level sign on the left: only a coloured
+  // shape, no text (circle = enough, triangle = running low, square = almost empty); the word is in the tooltip and for
+  // screen readers
   function levelSign(wallet) {
     var level = walletLevel(wallet);
-    if (level === "green") return badge("b-ok", "● enough", "enough for more than " + WALLET_YELLOW_BELOW_ADA + " ADA of fees");
-    if (level === "yellow") return badge("b-warn", "▲ low", "less than " + WALLET_YELLOW_BELOW_ADA + " ADA left: a few days");
-    return badge("b-bad", wallet.state === "empty" ? "■ empty" : "■ almost empty", wallet.text);
+    if (level === "green") return levelDot("b-ok", "●", "enough", "enough for more than " + WALLET_YELLOW_BELOW_ADA + " ADA of fees");
+    if (level === "yellow") return levelDot("b-warn", "▲", "low", "less than " + WALLET_YELLOW_BELOW_ADA + " ADA left: a few days");
+    return levelDot("b-bad", "■", wallet.state === "empty" ? "empty" : "almost empty", wallet.text);
+  }
+  function levelDot(cls, shape, word, title) {
+    return "<span class=\"level " + cls + "\" role=\"img\" aria-label=\"" + esc(word) + "\" title=\"" + esc(title) + "\">" + shape + "</span>";
   }
   function balanceCell(wallet) {
     if (!wallet) return "-";
