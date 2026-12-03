@@ -638,6 +638,22 @@ console.log(JSON.stringify({
 }));
 """
 
+LEVEL_CASES = """
+var DAY = 86400;
+function w(state, ada, days) { return {state: state, ada: ada, seconds_left: days * DAY, text: "t"}; }
+var gateways = [
+  {name: "G1", site: "Vineyard", wallet: w("ok", 4900, 45)},
+  {name: "G2", site: "Orchard", wallet: w("ok", 380, 3.4)},
+  {name: "G3", site: "Solar plant", wallet: w("low", 80, 0.7)},
+  {name: "G4", wallet: w("empty", 0, 0)},
+  {name: "G5", site: "Substation", wallet: null}];
+console.log(JSON.stringify({
+  levels: [walletLevel(null), walletLevel(w("ok", 4900, 45)), walletLevel(w("ok", 499.9, 4)), walletLevel(w("ok", 500, 4)),
+           walletLevel(w("low", 100, 0.9)), walletLevel(w("empty", 0, 0))],
+  lines: walletWarnings(gateways),
+  allGreen: walletWarnings([gateways[0], gateways[4]])}));
+"""
+
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class PageWalletTest(unittest.TestCase):
@@ -656,6 +672,28 @@ class PageWalletTest(unittest.TestCase):
         self.assertEqual(got["fine"], ["a"])
         self.assertEqual(got["lowFirst"], ["the wallet is low", "a"])
         self.assertEqual(got["emptyOnce"], ["the wallet is empty", "a"])
+
+
+    def test_levels_and_warning_lines(self):
+        """Green, yellow (less than 500 ADA) and red (the server's "low" or "empty" = less than a day): a line only for yellow and red."""
+        with open(PAGE, encoding="utf-8") as f:
+            page = f.read()
+        block = page[page.index("// ---- wallet: pure functions"):page.index("// ---- wallet: end")]
+        done = subprocess.run([shutil.which("node"), "-e", block + LEVEL_CASES], capture_output=True, text=True,
+                              timeout=30, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got = json.loads(done.stdout)
+        self.assertEqual(got["levels"], [None, "green", "yellow", "green", "red", "red"])
+        self.assertEqual(got["lines"], [
+            "Orchard is running low: 380 ADA, about 3 days left. Press Refill balances.",
+            "Solar plant is almost empty: 80 ADA, less than 1 day left. Press Refill balances.",
+            "G4 has no money for batches: its data does not reach the blockchain. Press Refill balances."])
+        self.assertEqual(got["allGreen"], [])
+
+    def test_the_refill_box_is_not_shown_when_there_was_nothing_to_do(self):
+        with open(PAGE, encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn('r.state === "unneeded"', page)
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
@@ -1270,7 +1308,7 @@ class RefillTest(RefillCase):
     def test_nothing_to_do(self):
         self.kupo.coins = FakeWalletKupo({"addr_vin": 4900, "addr_sol": 4900}).coins
         status = self.refill(self.make(lambda: (0, "wallet C: enough, nothing to do\nTOPUP not needed: every wallet has enough")))
-        self.assertEqual((status["state"], status["message"]), ("done", "All wallets are full, nothing to do."))
+        self.assertEqual((status["state"], status["message"]), ("unneeded", "All wallets are full, nothing to do."))
         self.assertEqual(status["lines"], ["Vineyard: 4,900 ADA, nothing added", "Solar plant: 4,900 ADA, nothing added"])
 
     def test_kupo_is_behind_the_script_and_catches_up(self):

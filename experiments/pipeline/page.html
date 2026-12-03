@@ -474,6 +474,8 @@
   .refill.has-button { display: block; }
   .refill-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
   button.btn.big { font-size: 18px; font-weight: 650; padding: 10px 24px; }
+  .wallet-warnings:empty { display: none; }
+  .wallet-warnings p { margin: 0 0 8px; font-weight: 600; }
   .refill-note { margin-top: 12px; padding: 12px 16px; border-radius: 8px; background: var(--info-bg); }
   .refill-note:empty { display: none; }
   .refill-note.done { background: var(--ok-bg); } .refill-note.failed { background: var(--bad-bg); color: var(--bad); }
@@ -656,6 +658,7 @@
         <tbody id="gateways"></tbody>
       </table></div>
       <div class="refill" id="refill">
+        <div class="wallet-warnings" id="wallet-warnings"></div>
         <div class="refill-row">
           <button type="button" class="btn big" id="refill-button">Refill balances</button>
           <span class="muted">Wallets with less than 3,500 ADA are filled up to 5,000 ADA. The same as <span class="mono">sites.sh topup</span>.</span>
@@ -1579,11 +1582,17 @@
   }
 
   // ------------------------------------------------------------------ details tab
-  // the balance of a wallet (g.wallet of /api/state: ADA left for paying), with a badge when it is low or empty
+  // the balance of a wallet (g.wallet of /api/state: ADA left for paying) with its level sign on the left: a shape and a
+  // word as well as a colour (circle = enough, triangle = running low, square = almost empty)
+  function levelSign(wallet) {
+    var level = walletLevel(wallet);
+    if (level === "green") return badge("b-ok", "● enough", "enough for more than " + WALLET_YELLOW_BELOW_ADA + " ADA of fees");
+    if (level === "yellow") return badge("b-warn", "▲ low", "less than " + WALLET_YELLOW_BELOW_ADA + " ADA left: a few days");
+    return badge("b-bad", wallet.state === "empty" ? "■ empty" : "■ almost empty", wallet.text);
+  }
   function balanceCell(wallet) {
     if (!wallet) return "-";
-    var flag = wallet.state === "empty" ? " " + badge("b-bad", "empty", wallet.text) : wallet.state === "low" ? " " + badge("b-warn", "low", wallet.text) : "";
-    return "<b>" + fixed(wallet.ada, 0) + "</b>" + flag;
+    return levelSign(wallet) + " <b>" + fixed(wallet.ada, 0) + "</b>";
   }
   function renderDetails(s) {
     var t = s.tip, k = s.kupo, c = s.counts, r = s.registry || {};
@@ -1663,6 +1672,30 @@
   // server puts it first); a low one is only a warning, so it is added in front.
   function siteMessages(site) {
     return site.wallet && site.wallet.state === "low" ? [site.wallet.text].concat(site.issues) : site.issues;
+  }
+  // The level of a wallet in the Gateways table. A site spends about 0.0126 ADA per 10 s = about 109 ADA a day.
+  //   red    = the Overview's own rule: the server says "low" (money for less than one day, about 100 ADA) or "empty"
+  //   yellow = less than WALLET_YELLOW_BELOW_ADA left: some days, time to refill
+  //   green  = enough
+  // (the red rule is the server's, reader.LOW_WALLET_SECONDS: one rule for the Overview and for this table)
+  var WALLET_YELLOW_BELOW_ADA = 500;
+  function walletLevel(wallet) {
+    if (!wallet) return null;
+    if (wallet.state === "low" || wallet.state === "empty") return "red";
+    return wallet.ada < WALLET_YELLOW_BELOW_ADA ? "yellow" : "green";
+  }
+  // one short line for a wallet that is yellow or red, null for a green one
+  function walletWarning(name, wallet) {
+    var level = walletLevel(wallet), ada = Math.round(wallet && wallet.ada), days = wallet ? Math.floor(wallet.seconds_left / 86400) : 0;
+    var press = " Press Refill balances.";
+    if (level === "yellow") return name + " is running low: " + ada + " ADA, about " + days + " day" + (days === 1 ? "" : "s") + " left." + press;
+    if (level === "red" && wallet.state === "empty") return name + " has no money for batches: its data does not reach the blockchain." + press;
+    if (level === "red") return name + " is almost empty: " + ada + " ADA, less than 1 day left." + press;
+    return null;
+  }
+  function walletWarnings(gateways) {
+    return gateways.map(function (g) { return walletWarning(g.site || g.name || "A gateway", g.wallet); })
+      .filter(function (line) { return line !== null; });
   }
   // ---- wallet: end
   // ---- control: pure functions (test_server.py runs this block with node)
@@ -1990,7 +2023,7 @@
   // the status box under the button: running, or how the last refill ended, with one line for each wallet
   function refillNoteHtml(r, running) {
     if (running) return "<span class=\"spin\"></span><b>" + REFILL_RUNNING_TEXT + "</b>";
-    if (r.state === "idle") return "";
+    if (r.state === "idle" || r.state === "unneeded") return "";      // unneeded = nothing to do: no box
     var at = r.finished ? " <span class=\"muted\">(" + clock(r.finished) + " UTC)</span>" : "";
     return "<b>" + esc(r.message) + "</b>" + at + "<ul>" + r.lines.map(function (line) { return "<li>" + esc(line) + "</li>"; }).join("") + "</ul>";
   }
@@ -1998,6 +2031,7 @@
     var r = s.refill;
     $("refill").className = r ? "refill has-button" : "refill";
     if (!r) return;
+    setHtml("wallet-warnings", walletWarnings(s.gateways).map(function (line) { return "<p>" + esc(line) + "</p>"; }).join(""));
     var running = refillAsked || r.state === "running";
     $("refill-button").disabled = running;
     $("refill-button").textContent = running ? "Refilling ..." : "Refill balances";

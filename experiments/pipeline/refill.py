@@ -63,7 +63,7 @@ class Refill:
         self.thread: Optional[threading.Thread] = None
 
     def status(self) -> Dict[str, Any]:
-        """{"state": "idle" | "running" | "done" | "failed", "message": one sentence, "lines": one text per wallet,
+        """{"state": "idle" | "running" | "done" | "unneeded" | "failed", "message": one sentence, "lines": one text per wallet,
         "finished": the time it ended (None before)}."""
         with self._lock:
             return dict(self._status)
@@ -94,7 +94,7 @@ class Refill:
             if code != 0:
                 self._finish("failed", "The refill did not work: " + self.reason(code, output), lines)
             elif "TOPUP not needed" in output:
-                self._finish("done", "All wallets are full, nothing to do.", lines)
+                self._finish("unneeded", "All wallets are full, nothing to do.", lines)
             else:
                 self._finish("done", "Refill done.", lines)
         except Exception as err:        # a refill must always end in "done" or "failed", never stay "running"
