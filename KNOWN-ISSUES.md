@@ -1,9 +1,12 @@
 # Known issues
 
 Read this before you change the code or rely on it. These are the findings of an independent review of commit
-`70f070f` (27 November 2026). **None of them is fixed yet.** When you fix one, remove it here.
+`70f070f` (27 November 2026). **None of the code problems (items 1, 3, 4, 5) is fixed yet.** The wrong texts (item 2 and one row of
+the smaller issues) were corrected on 3 December 2026. When you fix one, remove it here.
 
-Paths are under `experiments/pipeline/` unless they start with another folder. Line numbers are those of `70f070f`.
+Paths are under `experiments/pipeline/` unless they start with another folder. **Line numbers are those of `70f070f`**: the code has changed
+since (`page.html` was rewritten, `server.py` and `reader.py` got new code, the new files `refill.py` and `tamper.py`), so the numbers are
+off, in `page.html` by a lot. Search for the function name instead. None of the later changes touched the findings of items 1, 3, 4 and 5.
 
 How sure we are:
 * **reproduced**: made to happen again, with a simulated chain reader (not on a real chain);
@@ -32,14 +35,12 @@ How to fix: accept a batch only if its receipt was **minted in that transaction*
 transaction was **really signed** by the named gateway. A token lying in output #0 does not prove either. Add tests
 with forged batches.
 
-## 2. Texts that claim more than the code does (checked)
+## 2. Texts that claimed more than the code does (fixed in the texts, 3 December 2026)
 
-| Where | Claim | Reality |
-|---|---|---|
-| `experiments/demo/README.md:16` | the same | the same |
-| `experiments/demo/README.md:408` | the page ignores transactions without a receipt | it does not |
-| `docs/FAQ.md:13` | the page shows only transactions with a receipt | it does not |
-| `experiments/demo/README.md:410`, `docs/FAQ.md:18` | identity is the signer address (output #0) | output #0 is not the signer |
+The demo README, the FAQ, the cheat sheet and the pipeline README said that the page ignores transactions without a receipt, that the data of a
+refused gateway never reaches the chain, and that the identity is the signer. They now say what the code does: the contract only decides who gets
+a receipt; the page stores every well-formed batch and marks a gateway "Not approved" by comparing its wallet address with the registry; output #0
+is where the batch is paid to, not proof of who signed (item 1). The code is not changed, so item 1 stays open.
 
 ## 3. One malformed transaction can stop the page updating (high, reproduced)
 
@@ -80,7 +81,6 @@ Until fixed: start from a new chain before a presentation
 | Every node container gets the whole testnet folder, with the other nodes' keys and the funding keys | `cardano.py:162` |
 | Kupo is downloaded without a checksum check; Aiken's check is skipped if the checksum cannot be read | `install.sh:371-407` |
 | Docker base images use tags that move, one is `buildx-latest` | `image/Dockerfile:1-2` |
-| The cheat sheet and the FAQ describe an older page ("Verify", three buttons, "Settling n / 60") | `docs/DEMO-CHEATSHEET.md:25,38`; `docs/FAQ.md:25,88` |
 | The contract folder says Apache-2.0, the repository says GPL-3.0 | `experiments/contract/gateway-registry/aiken.toml:5` |
 
 ## Already known limits
