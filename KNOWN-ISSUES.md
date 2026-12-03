@@ -37,7 +37,7 @@ with forged batches.
 
 ## 2. Texts that claimed more than the code does (fixed in the texts, 3 December 2026)
 
-The demo README, the FAQ, the cheat sheet and the pipeline README said that the page ignores transactions without a receipt, that the data of a
+The demo README, the FAQ and the cheat sheet said that the page ignores transactions without a receipt, that the data of a
 refused gateway never reaches the chain, and that the identity is the signer. They now say what the code does: the contract only decides who gets
 a receipt; the page stores every well-formed batch and marks a gateway "Not approved" by comparing its wallet address with the registry; output #0
 is where the batch is paid to, not proof of who signed (item 1). The code is not changed, so item 1 stays open.
