@@ -7,13 +7,20 @@ This is the guide for the person who runs and presents the demo. To install ever
 
 Simulated sensors send readings to a gateway. The gateway packs them into a batch and writes the batch as metadata of
 one Cardano transaction, signed with the gateway's own key. A **smart contract** (a small program on the chain, written in Aiken)
-lets the transaction in only if the gateway's key is on a list, the **registry**, kept on the chain by an administrator.
+lets that transaction mint its **receipt** token only if the gateway's key is on a list, the **registry**, kept on the chain by an
+administrator. A gateway that is not on the list gets no receipt, and its transaction is refused when it is submitted.
 A web page reads the chain back (through Kupo, an indexer) and shows the sensors, who may send data, and how safe the stored data is.
+
+**What the contract does not do:** it decides only who gets a receipt. It cannot read the readings and it does not stop a plain
+transaction with metadata from anybody. The page stores every well-formed batch it finds under label 1000 and marks a gateway "Not approved"
+by comparing its wallet address with the registry; it does not check that the batch was signed by that wallet (the address it uses is the one
+the batch is paid to). See [Limits](#limits-to-say-honestly) and [`KNOWN-ISSUES.md`](../../KNOWN-ISSUES.md), item 1.
 
 The demo proves four things:
 
 1. **An approved gateway's data arrives** on the chain and on the page.
-2. **A gateway that is not approved is refused** by the contract: its data never reaches the chain.
+2. **A gateway that is not approved is refused** by the contract: the gateway program cannot get its batches onto the chain
+   (the transaction is refused at submit). This is not a guarantee that no other data can be on the chain: see Limits.
 3. **The administrator can revoke and enrol a gateway while the system runs**, and the page shows the change.
 4. **The page notices when a sensor goes silent.**
 
@@ -213,8 +220,11 @@ A site writes one batch every 10 s, so about 8,640 a day and **about 3,050 ADA i
 * **Top up:** `./experiments/demo/sites.sh topup`, also while the sites run. A wallet with less than 3,500 ADA (more than 4 weeks) is
   filled to 5,000 ADA, a missing collateral coin is made, a wallet that has enough gets nothing. `sites.sh setup`, `fresh.sh`
   and `dashboard.sh start` do the same by themselves. `sites.sh start` does not, and **nothing tops up while the sites just run**.
+* **Refill balances (button on the page, view Details):** the same as `sites.sh topup`. The page server runs `p1-topup.sh` inside the pool-1 container with `docker exec`, so the genesis key stays in the container.
+  It needs `--refill` (`sites.sh start` sets it) and the script in the container (`sites.sh setup` or `sites.sh topup` copies it; the page says so when it is missing). It reads the balances before and after and shows
+  what was filled up; it takes about a minute. Tested with stand-ins for Kupo and the script, **not on a real chain**.
 * **Warning on the page:** when a wallet has less than about one day left, or is empty, the status line and the Sites table say so
-  and name the command.
+  and name the command. In the view Details every wallet has a level sign (green circle, yellow triangle below 500 ADA, red square when it is almost empty or empty).
 * **Empty wallet:** the gateway log says `NO MONEY: wallet C ... Run: ./experiments/demo/sites.sh topup`. The gateway keeps its
   batches and tries again, so after the top-up they are all sent (oldest first; a long queue needs a while to empty, and until
   then the newest values on the page are old).
@@ -269,22 +279,56 @@ In the leader demo the sites are called GW01 and GW02. The gateways on the regis
 A switch on top chooses between two views. It stays in sight while the view scrolls; in Compare the time range buttons are next to it and stay too.
 
 * **All sensors** (shown first): cards grouped by gateway, with "N of M sensors live". Each card is one sensor: the latest value and a small curve. A card has a
-  badge only when something is wrong: **Silent** (no new reading for more than `DEMO_SILENT` seconds) or **Out of range**. **Click a card** to open it in Compare.
-  Approved / Not approved is shown in the view Trust.
-* **Compare**: pick up to 6 sensors in the list on the left. One graph for each unit with the normal range, the values under the mouse, ranges **5 min**, **30 min**,
+  badge only when something is wrong: **Silent** (no new reading for more than the silent limit: `DEMO_SILENT` in the leader demo, 90 s in the dashboard) or **Out of range**.
+  **Click a card:** that one sensor's graph and numbers open at the top of the same page (time range buttons next to the switch, **Close** to hide it). **Compare with other sensors** in that box
+  opens it in Compare. Approved / Not approved is shown in the view Trust.
+* **Compare**: several sensors in one graph. Pick up to 6 sensors in the list on the left. One graph for each unit (never two scales in one graph) with the normal range, the values under the mouse, ranges **5 min**, **30 min**,
   **All**; below the graphs a table: average, minimum, maximum, change, time outside the normal range, missing readings, soil time below 20 %, energy in kWh.
 * The view and the selection stay after a reload (they are in the address).
 * Every value in this view was read back from the blockchain, not from the sensor.
 
 **View Trust** (for the questions "can I believe this?")
 
-* **Who may send data?** A table of gateways: **Approved** or **Not approved**, batches stored, readings stored, time of the last data. The approved list is stored on the chain, read through Kupo every 3 seconds. A gateway that is not approved is refused by the contract.
+* **Who may send data?** A table of gateways: **Approved** or **Not approved** (with "gets no receipt"), batches stored, readings stored, time of the last data. The approved list is stored on the chain, read through Kupo every 3 seconds.
+  The page marks a gateway by comparing its wallet address with that list. A gateway that is not approved gets no receipt from the contract, so the gateway program cannot get its batches onto the chain.
+  The page itself does not refuse anything: it stores every well-formed batch it finds (see [Limits](#limits-to-say-honestly)).
 * **Is the stored data safe?** "Final: N. Waiting: M records". A record is **final** when 60 blocks are on it (about 5 minutes). 60 counts blocks, M counts records, so M can be far above 60. "Rolled back" appears only when it happened.
-* **Check a record** (with `sites.sh`): press **Check** next to a record. The server reads the copy the gateway kept and the same record from the chain: "30 of 30 readings match the blockchain".
-  **Change one value in the copy** changes it in the browser only (files and chain stay as they are): the check shows a cross, the sensor, the time, "copy says X, blockchain says Y". **Reset** undoes it.
-  This shows that a normal copy can be edited without anybody noticing and that the blockchain exposes it. It does not prove that the sensor measured right.
+  Under it the **latest records** (the 8 newest; the list holds still while the mouse is on it) and the Check panel.
+* **Check a record** (needs the copy folders of `sites.sh`, see [Server options](#server-options-for-the-page)): press **Check** next to a record. The server reads the batch file the gateway saved on its disk and the same record from the chain (read again at that moment):
+  "30 of 30 readings match the blockchain", and the fingerprints (sha256) of both.
+  * **Change one value in the copy** really changes the gateway's saved file on its disk: the middle reading becomes 5 units higher. The original is saved first in the tamper folder (`/tmp/sites-logs/tamper`, outside the gateway's folders).
+    The blockchain is not touched. **Check again** (it runs by itself after the change) shows a cross, the sensor, the time, "copy says X, blockchain says Y".
+  * **Restore** puts the saved original back, byte for byte. **Restore all (N)** appears while any copy is changed.
+  * **Rules** (the server refuses otherwise, and the page says why): the record is on the chain; the file is still the original (its bytes are what the chain has); the gateway has finished with the batch (status settling, final or sent, never pending,
+    because a pending batch is sent again from that file); a record that is changed already must be restored first.
+  * **When a changed file is put back by itself:** when the server starts and when it stops normally (Ctrl-C, SIGTERM, `sites.sh stop`). After a hard kill (`kill -9`, power loss) the file **stays changed** until the next server start or a Restore.
+    The saved originals are on disk, so Restore also works after a restart. Without `--tamper-dir` the two buttons are shown but disabled.
+  * **What it shows:** a normal copy of the data can be edited and nobody sees it, and the blockchain exposes it at once. **What it does not show:** it does not prove that the sensor measured right, and it does not change the blockchain.
 
-**View Details** (technical): chain tip, Kupo status, server time, number of batches and readings, number of keys in the registry; the table of the latest batches with depth bars (and warnings, for example a batch that says it is from another gateway than the one that signed it); the table of gateways with wallet addresses and receipt counters. (A receipt is a token that only an approved gateway can mint, one per batch.)
+**View Details** (technical, "every record on the chain")
+
+* **System:** cards with the chain tip, Kupo status, server time, batches and readings, number of keys in the registry.
+* **Gateways (technical):** name, wallet address, balance in ADA with a level sign, batches, readings, last batch seen, receipts (a receipt is a token that only an approved gateway can mint, one per batch).
+  The level sign is a coloured shape: green circle = enough, yellow triangle = low (less than 500 ADA, a few days), red square = almost empty (money for less than one day, about 110 ADA) or empty (no coin to pay with, or no collateral coin). The word is in the tooltip.
+  With the refill button, a line of text appears below the table for each yellow or red wallet.
+* **Refill balances** (only when the server runs with `--refill`): see [Money of the gateways](#money-of-the-gateways). The button is disabled while a refill runs; the note under it says what was filled up ("Vineyard: filled up from 1,203 to 4,998 ADA"). When all wallets are full the page shows no note.
+* **Latest batches (technical):** one row per batch, the 8 newest: gateway (signer), batch number, readings, seen, block, depth bar (n / 60), transaction id (first 10 characters, the whole id in the tooltip), warnings
+  (for example a batch that says it is from another gateway than the address it is paid to). Every batch is a real transaction on the chain.
+
+### Server options for the page
+
+`sites.sh start` starts the page server (`experiments/pipeline/server.py`) with all of these options. `demo.sh` (the leader demo) uses none of them, so there is no Check, no failure buttons, no refill and no change of a copy:
+
+| option | what it switches on | without it |
+|---|---|---|
+| `--copy-dir '/tmp/sites-run-*/outbox*'` | **Check**: the folders with the gateways' batch files | the check says the copy is not available |
+| `--control-dir`, `--site-outbox ID=FOLDER` | the **Stop sensors** and **Disconnect** buttons (flag files) | no failure buttons |
+| `--refill` | the **Refill balances** button and `POST /api/refill` | no button (hidden), the endpoint answers 404 |
+| `--tamper-dir /tmp/sites-logs/tamper` | the real **Change one value in the copy**, **Restore**, **Restore all** and `POST /api/tamper` | the Check panel shows the buttons disabled; the endpoint answers 404 |
+
+`--tamper-dir` needs `--copy-dir` and must not be inside a `--copy-dir` or `--site-outbox` folder (the server exits with a message otherwise).
+The three POST endpoints (`/api/control`, `/api/refill`, `/api/tamper`) change something only with the header `X-CyberTel-Control: 1` (403 without it). Like the page, the server listens on `127.0.0.1` only and has no login.
+Details: [`../pipeline/README.md`](../pipeline/README.md).
 
 ## What to say, step by step
 
@@ -305,14 +349,15 @@ A short intro before you start (the first seconds are the start state being put 
 
 | Step | What the page shows by itself | What to say (short) |
 |---|---|---|
-| 2 GW02 is refused (~10 s) | switches to **Trust**: GW02 "Not approved - its data is refused", 0 batches; GW01 sends | "A second gateway starts sending, but it is not on the list. The contract refuses its data; nothing of it reaches the chain." |
-| 3 The administrator approves GW02 (~25 s) | **Trust**: GW02 turns **Approved**, header "2 of 2". Then **Sensors**: a second group with 5 sensors (AGRI_011 ... AGRI_015) next to GW01's AGRI_001 ... AGRI_010 | "One transaction puts GW02 on the list, stored on the chain. From now on both gateways write." |
-| 4 The administrator revokes GW01 (~40 s) | **Trust**: GW01 turns **Not approved**, header "1 of 2". **Sensors**: after 30 s GW01's 10 sensors turn **Silent**; GW02's stay live | "The administrator removes GW01. Its batches are refused now, so the page stops hearing from its sensors: the silent alarm. GW02 is not affected." |
-| 5 GW01 is approved again (~20 s) | GW01 **Approved**, header "2 of 2"; its next batches go through and its sensors wake up (**Live**) | "One transaction and GW01 is back; its sensors are live again. The administrator controls who may write, while the system runs." |
+| 2 GW02 is refused (~10 s) | switches to **Trust**: GW02 "Not approved - gets no receipt", 0 batches; GW01 sends | "A second gateway starts sending, but it is not on the list. The contract refuses its batches, so they do not get onto the chain." |
+| 3 The administrator approves GW02 (~25 s) | **Trust**: GW02 turns **Approved**. Then **Sensors**: a second group with 5 sensors (AGRI_011 ... AGRI_015) next to GW01's AGRI_001 ... AGRI_010 | "One transaction puts GW02 on the list, stored on the chain. From now on both gateways write." |
+| 4 The administrator revokes GW01 (~40 s) | **Trust**: GW01 turns **Not approved**. **Sensors**: after 30 s GW01's 10 sensors turn **Silent**; GW02's stay live | "The administrator removes GW01. Its batches are refused now, so the page stops hearing from its sensors: the silent alarm. GW02 is not affected." |
+| 5 GW01 is approved again (~20 s) | GW01 **Approved**; its next batches go through and its sensors wake up (**Live**) | "One transaction and GW01 is back; its sensors are live again. The administrator controls who may write, while the system runs." |
 
 Between the steps there is a 3 s hold (`DEMO_HOLD`). At the end the terminal prints `the live part took N s`; the page shows "Live demo finished" and everything keeps running.
-Use the time for questions: click a sensor card in the view Sensors (it opens in Compare with its graph and average), show the view Trust, or look at Details.
-(**Check** in Trust compares the gateway's copy with the chain; it needs the copy folders that only `sites.sh` gives the server.)
+Use the time for questions: click a sensor card in the view Sensors (its graph and average open at the top), show the view Trust, or look at Details.
+(**Check** in Trust compares the gateway's copy with the chain; it needs the copy folders that only `sites.sh` gives the server, so it does not work in the leader demo.)
+Do not say that nobody else can write to the chain: see [Limits](#limits-to-say-honestly).
 "Readings stored permanently" grows only when batches turn final (60 blocks, about 5 minutes) - that is why `--prepare` runs early.
 
 ### After the talk
@@ -403,17 +448,21 @@ The local mode for the Ubuntu VM (`CHAIN_HOST=local`, the default on Linux) was 
 
 * **The administrator key is the weak point.** It sits in the pool-1 container (`/tmp/p0n/admin.skey`). Anyone with docker
   access on the machine can enrol or revoke any gateway. One key, no second signature, no delay.
-* **The contract proves authorization, nothing more.** It checks that the transaction minting a receipt is signed by a key
-  on the list. It does not stop anybody from sending a transaction with junk metadata without a receipt (any wallet can do
-  that on this chain). The page ignores transactions without a receipt token. Caution: unless the page server is started
-  with `--receipt-policy <policy id>`, a receipt of ANY policy counts; the demo does not set it.
-* **Identity is the signer address** (output #0 of the transaction). There is no IP or device identity. The gateway name
-  inside the metadata is only shown as "says ..."; a mismatch is flagged.
+* **The contract decides only who gets a receipt.** It checks that the transaction minting a receipt is signed by a key
+  on the list. It does not stop anybody from sending a transaction with metadata but without a receipt (any wallet can do
+  that on this chain), and it cannot read the readings. **The page does not require a receipt:** it stores every well-formed batch
+  (label 1000) and only shows the number of receipts it finds in output #0 (view Details, column Receipts). `--receipt-policy <policy id>`
+  only chooses which policy's token is counted there; the demo does not set it. So a batch from a wallet that is not approved is not
+  stopped by the page; it is shown as "unknown signer", or hidden when the server runs with `--only-listed` and the wallet is not in the gateway file.
+* **The page does not verify who signed a batch.** It takes the "signer" from the address of **output #0** of the transaction. That is the address
+  the output is paid to, not proof of who signed; anybody can pay a small amount to an approved gateway's address, and then the page shows the batch as sent by that
+  gateway ("Approved"; reproduced with a simulated chain reader, not tried on a real chain). A revoked gateway could keep writing the same way. There is no IP or device identity. The gateway name
+  inside the metadata is only shown as "says ..."; a mismatch is flagged. This is the first item of [`KNOWN-ISSUES.md`](../../KNOWN-ISSUES.md), not fixed yet.
 * **Revocation is not retroactive and not instant.** Batches that are already in a block stay. A transaction built before
   the revocation can still get into the same block. After the revoke, new batches are refused; their readings are lost
   (dead-letter) unless somebody re-sends them.
 * The "silent" alarm is on the server clock and only means "no new reading arrived from the chain for N s".
-  The demo uses 30 s to be quick; with the real batch time of 30 s use 90 or more (the server default).
+  The leader demo uses 30 s to be quick, the dashboard (`sites.sh`) 90 s; with the real batch time of 30 s use 90 or more (the server default).
 * Private chain on one VM, simulated sensors, TCP lines instead of MQTT; the depth of old batches (from before the page server started) is an estimate.
 * "Final" here means 60 blocks (k) deep on this private chain with 3 pools; it is not the security of a public chain.
 * Each registry change costs a few hundred lovelace of the registry coin (about 5 ADA); thousands of changes are possible.
