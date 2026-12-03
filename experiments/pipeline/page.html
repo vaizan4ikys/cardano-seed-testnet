@@ -459,6 +459,7 @@
   .verdict.good svg.i { color: var(--ok); } .verdict.bad svg.i { color: var(--bad); } .verdict.unknown svg.i { color: var(--muted); }
   .diffs { margin: 8px 0; padding: 10px 14px 10px 30px; border-radius: 8px; background: var(--bad-bg); }
   .diffs li { margin: 3px 0; overflow-wrap: anywhere; }
+  .problem { color: var(--bad); font-weight: 600; }
   .edited-note { padding: 8px 14px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
   .check-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
   .fine-print { font-size: 15px; color: var(--muted); overflow-wrap: anywhere; }
@@ -700,7 +701,6 @@
   // Overview colours are in the CSS (--agri, --energy, --water). Here: which colour a sector gets.
   var SECTOR_CLASS = {"Agriculture": "agri", "Energy": "energy"};   // any other sector is grey
   var UNKNOWN_SIGNER = "Unknown signer";
-  var EDIT_STEP = 5;                  // "Change one value in the copy" adds this much to one value
   var MAX_STATUS_LINES = 3;           // the status line names at most this many sites with a problem
   var MAX_ADVICE_LINES = 3;           // water advice lines shown at most
   var LATEST_RECORDS = 5;             // newest batches in the small list
@@ -845,13 +845,6 @@
     if (d.copy.kind !== d.chain.kind) parts.push("copy says " + kindName(d.copy.kind) + ", blockchain says " + kindName(d.chain.kind));
     return where + parts.join("; ");
   }
-  // a copy of the record in which the value of one reading (the middle one) is `step` units higher
-  function changeOneValue(record, step) {
-    var changed = JSON.parse(JSON.stringify(record));
-    var r = changed.readings[Math.floor(changed.readings.length / 2)];
-    if (r) r.value += step * r.scale;
-    return changed;
-  }
   // ---- end of record comparison
   function dateclock(epoch) { return new Date(epoch * 1000).toISOString().slice(0, 10) + " " + clock(epoch); }
   function dur(s) {
@@ -867,8 +860,8 @@
     return "<span class=\"badge " + cls + "\"" + (title ? " title=\"" + esc(title) + "\"" : "") + ">" + esc(text) + "</span>";
   }
   function approvedBadge(a) {
-    if (a === true) return badge("b-ok", "✔ Approved", "on the list of the smart contract: its data is accepted");
-    if (a === false) return badge("b-bad", "✖ Not approved", "not on the list: the contract refuses its data, nothing reaches the chain");
+    if (a === true) return badge("b-ok", "✔ Approved", "on the list of the smart contract: it gets a receipt");
+    if (a === false) return badge("b-bad", "✖ Not approved", "not on the list: it gets no receipt from the contract, and this page marks it as not approved");
     return badge("b-plain", "list unknown", "the approved-gateway list could not be read from the chain");
   }
 
@@ -1411,7 +1404,7 @@
 
   // ------------------------------------------------------------------ trust tab
   var holdRecords = false;    // true while the mouse is on the list: it does not move under the pointer
-  var check = null;           // the record being checked: {txid, who, time, loading, failed, answer, edited}
+  var check = null;           // the record being checked: {txid, who, time, loading, failed, answer, working, problem}
   var checkRows = {};         // txid -> {who, time} of the records in the list
   function safetyText(s) {
     var c = s.counts, fd = s.final_depth, waiting = c.batches - c.final - c.rolled_back, spb = s.seconds_per_block, about = "";
@@ -1455,7 +1448,7 @@
   function renderTrust(s) {
     var rows = s.gateways.map(function (g) {
       return "<tr><td><b>" + (g.name ? esc(g.name) : "unknown signer") + "</b></td><td>" + approvedBadge(g.name ? g.approved : null) +
-        (g.approved === false ? "<span class=\"muted small\"> its data is refused</span>" : "") + "</td>" +
+        (g.approved === false ? "<span class=\"muted small\"> gets no receipt</span>" : "") + "</td>" +
         "<td class=\"num\">" + g.batches + "</td><td class=\"num\">" + g.readings + "</td>" +
         "<td class=\"num\">" + (g.last_batch_age === null ? "never" : dur(g.last_batch_age) + " ago") + "</td></tr>";
     });
@@ -1470,7 +1463,7 @@
   // ---- the check of one record. The panel is drawn only when a check changes, never by the 2 s refresh.
   function startCheck(txid) {
     var row = checkRows[txid] || {who: "", time: ""};
-    var mine = {txid: txid, who: row.who, time: row.time, loading: true, failed: false, answer: null, edited: null};
+    var mine = {txid: txid, who: row.who, time: row.time, loading: true, failed: false, answer: null, working: false, problem: ""};
     check = mine;
     markPickedRecord(); renderCheck();
     var req = new XMLHttpRequest();
@@ -1501,28 +1494,41 @@
     return verdict("unknown", INFO_ICON, "This record cannot be checked now") + line("Gateway's copy", answer.copy) + line("Blockchain", answer.chain) +
       "<div class=\"check-buttons\">" + checkButton("again", "Check again") + "</div>";
   }
-  function fingerprintHtml(answer, edited) {
-    if (edited) return "<p class=\"fine-print\">Fingerprints are shown only for the unchanged copy.</p>";
+  function fingerprintHtml(answer) {
     var same = answer.copy.sha256 === answer.chain.sha256;
     return "<p class=\"fine-print\">Fingerprint (sha256) of the copy file " + esc(answer.copy.file) + ":<br><span class=\"mono\">" + esc(answer.copy.sha256) +
       "</span><br>of the data read from the blockchain:<br><span class=\"mono\">" + esc(answer.chain.sha256) + "</span><br>" +
       (same ? "The two are the same." : "The two differ: the file is not byte for byte what is on the blockchain.") + "</p>";
   }
-  function comparedHtml(answer, edited) {
-    var result = compareRecords(answer.chain, edited || answer.copy);
+  // s.tamper of /api/state: {changed: [txid, ...]} = the copies that are changed now; null when the server cannot change a copy
+  function copyChanged(txid) { return !!(last && last.tamper && last.tamper.changed.indexOf(txid) >= 0); }
+  var TAMPER_TEXT = "This changes the gateway's saved copy on its disk. The blockchain keeps the original, and Check shows the difference.";
+  var TAMPER_OFF_TEXT = "This server cannot change the gateway's copy (it was started without --tamper-dir).";
+  var TAMPER_CHANGED_TEXT = "The gateway's saved copy of this record is changed on its disk. The blockchain still has the original. " +
+    "Press Restore to put the original file back.";
+  function tamperButtonsHtml(answer) {
+    var tamper = last && last.tamper, changed = copyChanged(check.txid), off = !tamper || check.working;
+    var out = checkButton("change", "Change one value in the copy", off || changed || !answer.copy.readings.length) +
+      checkButton("restore", "Restore", off || !changed);
+    if (tamper && tamper.changed.length) out += checkButton("restore-all", "Restore all (" + tamper.changed.length + ")", check.working);
+    return out;
+  }
+  function comparedHtml(answer) {
+    var result = compareRecords(answer.chain, answer.copy);
     var text = result.matched + " of " + result.total + " readings match the blockchain";
     if (result.extra) text += ", and the copy has " + result.extra + " more";
     else if (!result.ok && result.matched === result.total) text += ", but the record's header differs";
-    var out = edited ? "<p class=\"edited-note\">You changed one value of the copy, in this browser only. The file on disk and the blockchain are not changed.</p>" : "";
+    var out = copyChanged(check.txid) ? "<p class=\"edited-note\">" + TAMPER_CHANGED_TEXT + "</p>" : "";
     out += verdict(result.ok ? "good" : "bad", result.ok ? CHECK_ICON : CROSS_ICON, text);
     if (!result.ok) {
       var lines = result.differences.slice(0, MAX_DIFFERENCES).map(function (d) { return "<li>" + esc(differenceText(d)) + "</li>"; });
       if (result.differences.length > MAX_DIFFERENCES) lines.push("<li>and " + (result.differences.length - MAX_DIFFERENCES) + " more differences</li>");
       out += "<ul class=\"diffs\">" + lines.join("") + "</ul>";
     }
-    out += "<div class=\"check-buttons\">" + checkButton("change", "Change one value in the copy", !!edited || !answer.copy.readings.length) +
-      checkButton("reset", "Reset", !edited) + checkButton("again", "Check again") + "</div>";
-    return out + fingerprintHtml(answer, edited);
+    out += "<div class=\"check-buttons\">" + tamperButtonsHtml(answer) + checkButton("again", "Check again", check.working) + "</div>";
+    out += "<p class=\"fine-print\">" + (last && last.tamper ? TAMPER_TEXT : TAMPER_OFF_TEXT) + "</p>";
+    if (check.problem) out += "<p class=\"problem\">" + esc(check.problem) + "</p>";
+    return out + fingerprintHtml(answer);
   }
   function renderCheck() {
     var out;
@@ -1536,15 +1542,40 @@
       else if (check.failed) out += verdict("unknown", INFO_ICON, "The check did not work: the server does not answer") +
         "<div class=\"check-buttons\">" + checkButton("again", "Check again") + "</div>";
       else if (!check.answer.copy.ok || !check.answer.chain.ok) out += unavailableHtml(check.answer);
-      else out += comparedHtml(check.answer, check.edited);
+      else out += comparedHtml(check.answer);
     }
     $("check-panel").innerHTML = out + "<p class=\"checked-what\">Checked: the gateway's copy against the blockchain. This does not prove that the sensor measured right.</p>";
   }
   function checkAction(action) {
     if (!check) return;
     if (action === "again") { startCheck(check.txid); return; }
-    check.edited = action === "change" ? changeOneValue(check.answer.copy, EDIT_STEP) : null;
+    sendTamper(action, check);
+  }
+  // "change" or "restore" this record, or "restore-all": the server does it on the gateway's disk, then the record is checked again
+  var TAMPER_TIMEOUT_MS = 10000;
+  function sendTamper(action, mine) {
+    mine.working = true; mine.problem = "";
     renderCheck();
+    var req = new XMLHttpRequest();
+    req.open("POST", "/api/tamper");
+    req.timeout = TAMPER_TIMEOUT_MS;
+    req.setRequestHeader("Content-Type", "application/json");
+    req.setRequestHeader(CONTROL_HEADER, "1");
+    function done(answer, why) {
+      mine.working = false;
+      controlAnswers++;           // a state asked for before this answer is out of date
+      if (answer) last.tamper = answer;
+      if (check !== mine) return;
+      if (!answer) { mine.problem = why; renderCheck(); return; }
+      startCheck(mine.txid);      // read the copy and the blockchain again
+    }
+    req.onload = function () {
+      var answer = null;
+      try { if (req.status === 200) answer = JSON.parse(req.responseText); } catch (e) { answer = null; }
+      done(answer, req.status === 409 ? req.responseText.replace(/^not allowed: /, "Not done: ") : "The button did not work: no good answer from the server.");
+    };
+    req.onerror = req.ontimeout = function () { done(null, "The button did not work: no answer from the server."); };
+    req.send(JSON.stringify({action: action, txid: mine.txid}));
   }
 
   // ------------------------------------------------------------------ details tab
