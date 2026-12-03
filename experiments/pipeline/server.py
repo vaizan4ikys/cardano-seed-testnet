@@ -15,6 +15,9 @@
                   the blockchain or reconnect it (control.py; only with --control-dir)
                   POST /api/refill   the "Refill balances" button: fill up the gateway wallets that run low, with the
                   top-up script inside pool 1's container (refill.py; only with --refill)
+                  POST /api/tamper   the "Change one value in the copy" button of the Check panel: really changes the
+                  gateway's saved copy of a record on its disk, restores it, or restores all (tamper.py; only with
+                  --tamper-dir)
 
 Runs on the chain VM (seedvm). Reads: page.html, logo.png, gateways.json or sites.json (gateway id -> wallet address,
 and for a site its name, region and sector; --gateways-file), Kupo over HTTP, the node tip through `docker exec`,
@@ -37,6 +40,7 @@ import argparse
 import json
 import os
 import signal
+import sys
 import threading
 import time
 import urllib.parse
@@ -48,6 +52,7 @@ import reader
 import record_check
 import refill
 import sensor_stats
+import tamper
 
 HERE = os.path.dirname(os.path.abspath(__file__))     # page.html, logo.png and gateways.json are looked up here
 LOGO_PATH = os.path.join(HERE, "logo.png")             # the picture of GET /logo.png, the only picture served
@@ -135,15 +140,17 @@ def check_answer(rd: reader.Reader, query: Dict[str, List[str]], copy_dirs: Sequ
 
 
 def state_answer(rd: reader.Reader, demo: DemoStatus, controls: control.Controls | None,
-                 refiller: refill.Refill | None = None) -> Dict[str, Any]:
+                 refiller: refill.Refill | None = None, tamperer: tamper.Tamper | None = None) -> Dict[str, Any]:
     """The answer of /api/state: the reader's state and the demo status. With the buttons, the row of every site that
     may be controlled also has "control" (control.Controls.report), and a site that is without data because of a
     button gets no "no data" issues. "refill" is the status of the refill button (refill.Refill.status), or None
-    when the server has no such button."""
+    when the server has no such button. "tamper" is {"changed": [transaction ids whose copy is changed now]}, or None
+    when the server cannot change copies."""
     reports = controls.reports() if controls else {}
     state = rd.state(expected_silent={site for site, report in reports.items() if control.is_quiet(report)})
     state["demo"] = demo.get()
     state["refill"] = refiller.status() if refiller else None
+    state["tamper"] = {"changed": tamperer.changed()} if tamperer else None
     for row in state["gateways"]:
         if row["name"] in reports:
             row["control"] = reports[row["name"]]
@@ -160,14 +167,31 @@ def control_answer(controls: control.Controls, body: bytes) -> Dict[str, Any]:
     return {"site": wanted["site"], "control": controls.report(wanted["site"])}
 
 
+def tamper_answer(tamperer: tamper.Tamper, body: bytes) -> Dict[str, Any]:
+    """Do what the body of a POST /api/tamper says ({"action": "change" | "restore", "txid": ...} or {"action":
+    "restore-all"}) and answer with the transaction ids that are changed now. Raises ValueError for a bad body and
+    tamper.Refused when it is not allowed."""
+    wanted = json.loads(body)
+    if not isinstance(wanted, dict):
+        raise ValueError("send an object with action and txid")
+    action = wanted.get("action")
+    if action == "restore-all":
+        tamperer.restore_all()
+    elif action in ("change", "restore"):
+        (tamperer.change if action == "change" else tamperer.restore)(wanted.get("txid"))
+    else:
+        raise ValueError("action must be change, restore or restore-all")
+    return {"changed": tamperer.changed()}
+
+
 def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = None, copy_dirs: Sequence[str] = (),
-                 controls: control.Controls | None = None,
-                 refiller: refill.Refill | None = None) -> Type[BaseHTTPRequestHandler]:
+                 controls: control.Controls | None = None, refiller: refill.Refill | None = None,
+                 tamperer: tamper.Tamper | None = None) -> Type[BaseHTTPRequestHandler]:
     """HTTP handler class serving GET / (page), /logo.png (the logo on it), /api/state (JSON for the page),
     /api/history (graphs and statistics), /api/check (one record: copy and chain), /health (short status),
     POST /api/demo (the step of the live demo; a new, empty DemoStatus when none is given), POST /api/control (the
     failure buttons; "not found" when controls is None) and POST /api/refill (the refill button; "not found" when
-    refiller is None).
+    refiller is None) and POST /api/tamper (change or restore a gateway copy; "not found" when tamperer is None).
     copy_dirs = folders (wildcards allowed) with the gateways' batch files."""
     demo = demo or DemoStatus()
     class Handler(BaseHTTPRequestHandler):
@@ -210,7 +234,7 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
             elif path == "/logo.png":
                 self._send_file(LOGO_PATH, "image/png")
             elif path == "/api/state":
-                self._send_json(state_answer(rd, demo, controls, refiller))
+                self._send_json(state_answer(rd, demo, controls, refiller, tamperer))
             elif path == "/api/history":
                 self._send_answer(lambda query: history_answer(rd, query))
             elif path == "/api/check":
@@ -244,6 +268,8 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
                 self._post_control()
             elif path == "/api/refill" and refiller:
                 self._post_refill()
+            elif path == "/api/tamper" and tamperer:
+                self._post_tamper()
             else:
                 self._send(404, b"not found", "text/plain")
 
@@ -269,6 +295,25 @@ def make_handler(rd: reader.Reader, page_path: str, demo: DemoStatus | None = No
             """Start a refill (nothing happens when one runs already) and answer with its status."""
             if self._control_allowed() and self._body(CONTROL_MAX_BODY) is not None:
                 self._send_json(refiller.start())
+
+        def _post_tamper(self):
+            if not self._control_allowed():
+                return
+            body = self._body(CONTROL_MAX_BODY)
+            if body is None:
+                return
+            try:
+                answer = tamper_answer(tamperer, body)
+            except tamper.Refused as err:
+                self._send(409, ("not allowed: %s" % err).encode(), "text/plain")
+                return
+            except (ValueError, RecursionError) as err:
+                self._send(400, ("bad request: %s" % err).encode(), "text/plain")
+                return
+            except OSError as err:
+                self._send(500, ("the copy could not be changed: %s" % err).encode(), "text/plain")
+                return
+            self._send_json(answer)
 
         def _post_control(self):
             if not self._control_allowed():
@@ -306,6 +351,19 @@ def make_refiller(a: argparse.Namespace, gateways: Dict[str, reader.Site], walle
     runner = refill.docker_runner(reader.DockerTip(a.container, a.magic).container_name, a.magic, work_dir)
     labels = {site["address"]: site.get("name") or gw_id for gw_id, site in gateways.items()}
     return refill.Refill(runner, wallets.balances, labels, log=reader.default_log)
+
+
+def make_tamperer(a: argparse.Namespace, rd: reader.Reader) -> tamper.Tamper:
+    """The Tamper for --tamper-dir. Exits with a message when there is no --copy-dir or the folder is among the
+    folders that the gateways or Check read."""
+    if not a.copy_dir:
+        sys.exit("--tamper-dir needs --copy-dir: the folders with the gateways' copies")
+    side = os.path.realpath(a.tamper_dir)
+    scanned = record_check.copy_folders(a.copy_dir) + [os.path.realpath(folder) for _, folder in a.site_outbox]
+    for folder in scanned:
+        if side == folder or side.startswith(folder + os.sep):
+            sys.exit("--tamper-dir %s is inside %s, which the gateway or Check reads: choose another folder" % (side, folder))
+    return tamper.Tamper(side, a.copy_dir, rd.kupo, rd.batch_hash, log=reader.default_log)
 
 
 def main() -> None:
@@ -350,6 +408,11 @@ def main() -> None:
                     help="the page gets a \"Refill balances\" button: it runs the top-up script (p1-topup.sh, copied "
                          "into pool 1's container by demo/sites.sh) there with docker exec, for the wallets of "
                          "--gateways-file; the keys stay in the container")
+    ap.add_argument("--tamper-dir", default=None, metavar="FOLDER",
+                    help="the Check panel gets \"Change one value in the copy\" and \"Restore\": the gateway's saved "
+                         "copy (a file in a --copy-dir folder) is really changed, and the original is kept in FOLDER "
+                         "(not inside a --copy-dir or --site-outbox folder). Everything changed is restored when "
+                         "the server starts and when it stops")
     ap.add_argument("--site-outbox", action="append", default=[], type=parse_site_outbox, metavar="ID=FOLDER",
                     help="outbox of the gateway of a site, so the page can say how many readings wait there; may be "
                          "given more than once (only used with --control-dir)")
@@ -388,7 +451,11 @@ def main() -> None:
     print("buttons: %s" % ("flag files in %s" % a.control_dir if controls else "none (no --control-dir)"), flush=True)
     refiller = make_refiller(a, gateways, wallets) if a.refill else None
     print("refill button: %s" % ("on (docker exec in pool 1's container)" if refiller else "none (no --refill)"), flush=True)
-    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(rd, a.page, DemoStatus(), a.copy_dir, controls, refiller))
+    tamperer = make_tamperer(a, rd) if a.tamper_dir else None
+    if tamperer:
+        tamperer.restore_all()          # a copy left changed by an earlier run (or a kill) is put back first
+    print("change a copy (Check): %s" % ("on, originals in %s" % a.tamper_dir if tamperer else "none (no --tamper-dir)"), flush=True)
+    httpd = ThreadingHTTPServer((a.host, a.port), make_handler(rd, a.page, DemoStatus(), a.copy_dir, controls, refiller, tamperer))
     httpd.daemon_threads = True
 
     def shutdown(signum, frame):        # httpd.shutdown() blocks, so it runs in its own thread
@@ -400,6 +467,8 @@ def main() -> None:
     httpd.serve_forever()
     httpd.server_close()
     stop.set()
+    if tamperer:
+        tamperer.restore_all()          # the server stops: no copy stays changed
 
 
 if __name__ == "__main__":

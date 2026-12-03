@@ -466,10 +466,13 @@ choose_run() {
 # wildcards for the server, which looks for the folders at every check. --control-dir switches the page's buttons on;
 # --site-outbox tells the server where to count the readings that wait at a disconnected gateway; --refill gives the
 # page its "Refill balances" button (the server runs p1-topup.sh in the container, the same script as "topup").
+# --tamper-dir gives the Check panel its real "Change one value in the copy" / "Restore" (the original is kept in
+# $LOGDIR/tamper, outside the outboxes; the server restores every changed copy when it starts and when it stops).
 start_server() {
   local cmd letter id _rest
   cmd="python3 -u server.py --port $PORT --gateways-file sites.json --only-listed --silent-after $SILENT"
   cmd="$cmd --kupo $KUPO_URL --copy-dir '$RUNPREFIX-*/outbox*' --control-dir $CONTROL_DIR --refill"
+  cmd="$cmd --tamper-dir $LOGDIR/tamper"
   while IFS="|" read -r letter id _rest; do
     cmd="$cmd --site-outbox $id=$RUN/outbox$letter"
   done <<EOF

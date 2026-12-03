@@ -37,6 +37,7 @@ import refill
 import sensor
 import sensor_stats
 import server
+import tamper
 from test_reader import ADDR_X, SITES, NOW, FakeClock, FakeKupo, FakeTip, solar_obj, vineyard_obj
 
 PAGE = os.path.join(server.HERE, "page.html")
@@ -478,7 +479,6 @@ var chain = {gateway: "G", batch_no: 1, readings: [
   {sensor: "VIN_002", kind: "temperature", scale: 100, ts: 36001, value: 2150, seq: 1, unit: "C"}]};
 function copy(change) { var c = JSON.parse(JSON.stringify(chain)); if (change) change(c); return c; }
 function run(c) { var r = compareRecords(chain, c); r.texts = r.differences.map(differenceText); delete r.differences; return r; }
-var edited = changeOneValue(chain, 5);
 console.log(JSON.stringify({
   same: run(copy()),
   reordered: run(copy(function (c) { c.readings.reverse(); })),
@@ -488,7 +488,6 @@ console.log(JSON.stringify({
   extra: run(copy(function (c) { c.readings.push({sensor: "X", kind: "power", scale: 10, ts: 36000, value: 10, seq: 9, unit: "kW"}); })),
   twice: run(copy(function (c) { c.readings.push(c.readings[1]); })),
   header: run(copy(function (c) { c.batch_no = 2; })),
-  button: run(edited),
   original: chain.readings.map(function (r) { return r.value; })}));
 """
 
@@ -600,6 +599,18 @@ class PageTrustTest(unittest.TestCase):
             page = f.read()
         self.assertNotIn("never reaches the chain", page.split("<h2>Who may send data?</h2>")[1].split("</section>")[0])
         self.assertIn("Only gateways on the list get a receipt from the contract", page)
+        for false_text in ("its data is refused", "its data is accepted", "nothing reaches the chain"):
+            self.assertNotIn(false_text, page)
+
+    def test_the_check_panel_changes_the_real_copy_and_says_so(self):
+        with open(PAGE, encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("This changes the gateway's saved copy on its disk. The blockchain keeps the original, and Check shows the difference.", page)
+        self.assertIn('"/api/tamper"', page)
+        for gone in ("changeOneValue", "in this browser only", '"Reset"'):
+            self.assertNotIn(gone, page)
+        for kept in ('"Restore"', "Restore all"):
+            self.assertIn(kept, page)
 
 
 class PageStatusTest(unittest.TestCase):
@@ -686,10 +697,6 @@ class PageComparisonTest(unittest.TestCase):
     def test_header(self):
         self.assertEqual(self.result("header"), (False, 3, 3, 0, ["Record number: copy says 2, blockchain says 1"]))
 
-    def test_the_change_button_changes_one_value_of_the_copy_only(self):
-        self.assertEqual(self.result("button")[:4], (False, 2, 3, 0))
-        self.assertIn("copy says 28.5 %, blockchain says 23.5 %", self.result("button")[4][0])
-        self.assertEqual(self.got["original"], [234, 235, 2150])
 
 
 # ---------------------------------------------------------------- the failure buttons (control.py, POST /api/control)
@@ -1428,6 +1435,265 @@ class RefillEndpointTest(RefillCase):
         done = subprocess.run(["bash", os.path.join(DEMO, "sites.sh"), "start", "--dry-run"], capture_output=True,
                               text=True, timeout=60, env=dict(os.environ, CHAIN_HOST="local"))
         self.assertIn("--refill", done.stdout.replace("\\", ""))
+
+
+# ---------------------------------------------------------------- change the copy for real (tamper.py, POST /api/tamper)
+
+class TamperCase(unittest.TestCase):
+    """A real gateway writes and sends a batch (as in RecordCheckTest); the chain is a fake Kupo with the same bytes."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name)
+        self.outbox = os.path.join(self.root, "run-1", "outboxC")
+        self.patterns = [os.path.join(self.root, "run-*", "outbox*")]
+        self.side = os.path.join(self.root, "tamper")
+        self.kupo = ChainKupo()
+        self.txid = RecordCheckTest.send_batch(self, self.outbox)
+        self.path = glob.glob(os.path.join(self.outbox, "batch-*.json"))[0]
+        self.tamper = self.make()
+
+    def make(self):
+        """A Tamper on the side folder; a new one is what a restarted server has."""
+        return tamper.Tamper(self.side, self.patterns, self.kupo, lambda txid: None, log=lambda m: None)
+
+    def bytes_of(self, path=None):
+        with open(path or self.path, "rb") as f:
+            return f.read()
+
+    def check(self):
+        return record_check.check_record(self.txid, self.patterns, self.kupo)
+
+    def set_status(self, word):
+        with open(self.path + ".status", "w") as f:
+            f.write(word)
+
+    def chain_state(self):
+        return json.dumps(self.kupo.txs, sort_keys=True)
+
+
+class TamperTest(TamperCase):
+    def test_change_really_changes_the_file_and_check_shows_it(self):
+        original, chain_before = self.bytes_of(), self.chain_state()
+        self.assertEqual(self.check()["copy"]["sha256"], self.check()["chain"]["sha256"])
+        self.tamper.change(self.txid)
+        got = self.check()
+        self.assertNotEqual(self.bytes_of(), original)
+        self.assertNotEqual(got["copy"]["sha256"], got["chain"]["sha256"])          # the two fingerprints really differ
+        self.assertEqual(got["copy"]["sha256"], hashlib.sha256(self.bytes_of()).hexdigest())
+        self.assertEqual(self.chain_state(), chain_before)                          # the chain is never touched
+        copy, chain = got["copy"]["readings"], got["chain"]["readings"]
+        different = [(a["value"], b["value"]) for a, b in zip(copy, chain) if a != b]
+        self.assertEqual(different, [(chain[1]["value"] + 5 * chain[1]["scale"], chain[1]["value"])])   # the middle reading
+        self.assertEqual(self.tamper.changed(), [self.txid])
+
+    def test_the_original_is_saved_outside_the_folders_that_are_read(self):
+        original = self.bytes_of()
+        self.tamper.change(self.txid)
+        self.assertEqual(sorted(os.listdir(self.side)), [self.txid + ".json", self.txid + ".orig"])
+        self.assertEqual(self.bytes_of(os.path.join(self.side, self.txid + ".orig")), original)
+        self.assertEqual(os.listdir(self.outbox).count(os.path.basename(self.path)), 1)
+        self.assertEqual([f for f in os.listdir(self.outbox) if f.endswith(tamper.TMP_SUFFIX)], [])
+
+    def test_restore_gives_back_the_same_bytes(self):
+        original = self.bytes_of()
+        self.tamper.change(self.txid)
+        self.assertTrue(self.tamper.restore(self.txid))
+        self.assertEqual(self.bytes_of(), original)
+        self.assertEqual(os.listdir(self.side), [])
+        self.assertEqual(self.check()["copy"]["sha256"], self.check()["chain"]["sha256"])
+        self.assertIn(layout.batch_hash(original), os.path.basename(self.path))      # still what its name says
+
+    def test_restore_of_a_copy_that_is_not_changed_does_nothing(self):
+        original = self.bytes_of()
+        self.assertFalse(self.tamper.restore(self.txid))
+        self.assertEqual(self.bytes_of(), original)
+        self.assertEqual(self.tamper.restore_all(), 0)
+
+    def test_restore_after_a_restart_of_the_server(self):
+        original = self.bytes_of()
+        self.tamper.change(self.txid)
+        restarted = self.make()
+        self.assertEqual(restarted.changed(), [self.txid])
+        self.assertTrue(restarted.restore(self.txid))
+        self.assertEqual(self.bytes_of(), original)
+
+    def test_restore_all(self):
+        original = self.bytes_of()
+        self.tamper.change(self.txid)
+        self.assertEqual(self.make().restore_all(), 1)
+        self.assertEqual(self.bytes_of(), original)
+        self.assertEqual(self.tamper.changed(), [])
+
+    def test_a_restore_that_was_cut_short_is_finished(self):
+        """The file is back but the saved original is still there (the server stopped in between)."""
+        original = self.bytes_of()
+        self.tamper.change(self.txid)
+        with open(self.path, "wb") as f:
+            f.write(original)
+        self.assertTrue(self.tamper.restore(self.txid))
+        self.assertEqual((self.bytes_of(), os.listdir(self.side)), (original, []))
+
+    def test_what_is_refused(self):
+        original = self.bytes_of()
+        with self.assertRaises(tamper.Refused):
+            self.tamper.change("ab" * 32)                                             # no copy of this record
+        with self.assertRaises(ValueError):
+            self.tamper.change("not-a-txid")
+        for word in ("pending", "pending 3"):                                          # the gateway may send it again
+            self.set_status(word)
+            with self.assertRaises(tamper.Refused, msg=word):
+                self.tamper.change(self.txid)
+        os.remove(self.path + ".status")
+        with self.assertRaises(tamper.Refused):
+            self.tamper.change(self.txid)
+        self.set_status("settling")
+        self.kupo.remove(self.txid)                                                    # not on the blockchain (any more)
+        with self.assertRaises(tamper.Refused) as why:
+            self.tamper.change(self.txid)
+        self.assertIn("not on the blockchain", str(why.exception))
+        self.assertEqual((self.bytes_of(), self.tamper.changed()), (original, []))
+
+    def test_a_copy_that_differs_already_is_not_saved_as_an_original(self):
+        different = tamper.with_one_value_higher(self.bytes_of())
+        with open(self.path, "wb") as f:
+            f.write(different)
+        with self.assertRaises(tamper.Refused):
+            self.tamper.change(self.txid)
+        self.assertEqual(self.tamper.changed(), [])
+
+    def test_a_second_change_is_refused_until_restored(self):
+        self.tamper.change(self.txid)
+        with self.assertRaises(tamper.Refused):
+            self.tamper.change(self.txid)
+        self.tamper.restore(self.txid)
+        self.tamper.change(self.txid)
+
+    def test_a_damaged_original_is_kept_and_the_file_is_not_touched(self):
+        self.tamper.change(self.txid)
+        changed = self.bytes_of()
+        with open(os.path.join(self.side, self.txid + ".orig"), "wb") as f:
+            f.write(b"damaged")
+        with self.assertRaises(tamper.Refused):
+            self.tamper.restore(self.txid)
+        self.assertEqual((self.bytes_of(), self.tamper.changed()), (changed, [self.txid]))
+        self.assertEqual(self.tamper.restore_all(), 0)                                 # logged, not raised
+
+    def test_only_one_value_changes_and_the_layout_stays(self):
+        original = self.bytes_of()
+        changed = tamper.with_one_value_higher(original)
+        before, after = layout.decode_batch(json.loads(original)), layout.decode_batch(json.loads(changed))
+        self.assertEqual([i for i, (a, b) in enumerate(zip(before, after)) if a != b], [len(before) // 2])
+        self.assertEqual(changed, layout.dump(json.loads(changed)))                   # the gateway's compact form
+        empty = layout.dump({"1000": [1, "G", 1, 1000, []]})
+        with self.assertRaises(tamper.Refused):
+            tamper.with_one_value_higher(empty)
+
+
+class TamperAndGatewayTest(TamperCase):
+    """The gateway must not resend, drop or recount anything because a saved copy of a sent batch was changed."""
+
+    def gateway(self):
+        return gateway.Gateway(self.outbox, B=3, T=10, submit=lambda path, h: self.fail("a batch was sent again"),
+                               gateway_id="GW01", log=lambda m: None, view=object())
+
+    def test_a_restarted_gateway_sends_nothing_and_counts_the_same(self):
+        before = self.gateway()
+        self.tamper.change(self.txid)
+        after = self.gateway()
+        self.assertEqual(after.pending_files(), [])
+        self.assertEqual((after.next_batch, after.seen), (before.next_batch, before.seen))
+        self.assertTrue(after.send_pending())                      # nothing pending, so the submit is never called
+        self.assertEqual(self.gateway().settling_files(), [self.path])      # still followed as before
+        self.tamper.restore(self.txid)
+        self.assertEqual(self.gateway().settling_files(), [self.path])
+
+    def test_the_other_files_of_the_batch_are_not_touched(self):
+        names = {f: self.bytes_of(os.path.join(self.outbox, f)) for f in os.listdir(self.outbox) if f != os.path.basename(self.path)}
+        self.tamper.change(self.txid)
+        self.tamper.restore(self.txid)
+        self.assertEqual({f: self.bytes_of(os.path.join(self.outbox, f)) for f in names}, names)
+
+
+class TamperEndpointTest(TamperCase):
+    def post(self, url, body, header=True):
+        headers = {"Content-Type": "application/json"}
+        if header:
+            headers[server.CONTROL_HEADER] = "1"
+        request = urllib.request.Request(url + "/api/tamper", data=json.dumps(body).encode(), headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=5) as r:
+                return r.status, json.loads(r.read().decode())
+        except urllib.error.HTTPError as e:
+            text = e.read().decode()
+            e.close()
+            return e.code, text
+
+    def serve(self, tamperer):
+        rd = reader.Reader(self.kupo, FakeTip(), gateways=SITES, clock=FakeClock(NOW), log=lambda m: None)
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(rd, os.devnull, copy_dirs=self.patterns, tamperer=tamperer))
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        return "http://127.0.0.1:%d" % httpd.server_address[1]
+
+    def test_change_check_restore_through_the_server(self):
+        url = self.serve(self.tamper)
+        original = self.bytes_of()
+        self.assertEqual(get_json(url + "/api/state")["tamper"], {"changed": []})
+        self.assertEqual(self.post(url, {"action": "change", "txid": self.txid}), (200, {"changed": [self.txid]}))
+        self.assertEqual(get_json(url + "/api/state")["tamper"], {"changed": [self.txid]})
+        got = get_json(url + "/api/check?txid=" + self.txid)
+        self.assertNotEqual(got["copy"]["sha256"], got["chain"]["sha256"])
+        self.assertEqual(self.post(url, {"action": "restore", "txid": self.txid}), (200, {"changed": []}))
+        self.assertEqual(self.bytes_of(), original)
+        self.post(url, {"action": "change", "txid": self.txid})
+        self.assertEqual(self.post(url, {"action": "restore-all"}), (200, {"changed": []}))
+        self.assertEqual(self.bytes_of(), original)
+
+    def test_refused_without_the_header(self):
+        url = self.serve(self.tamper)
+        original = self.bytes_of()
+        code, _ = self.post(url, {"action": "change", "txid": self.txid}, header=False)
+        self.assertEqual(code, 403)
+        self.assertEqual(self.bytes_of(), original)
+
+    def test_refused_without_the_flag(self):
+        url = self.serve(None)
+        original = self.bytes_of()
+        self.assertEqual(get_json(url + "/api/state")["tamper"], None)
+        self.assertEqual(self.post(url, {"action": "change", "txid": self.txid})[0], 404)
+        self.assertEqual(self.bytes_of(), original)
+
+    def test_refused_for_a_record_that_is_not_found_and_for_bad_requests(self):
+        url = self.serve(self.tamper)
+        code, text = self.post(url, {"action": "change", "txid": "cd" * 32})
+        self.assertEqual(code, 409)
+        self.assertIn("no gateway on this machine has a copy", text)
+        self.assertEqual(self.post(url, {"action": "change", "txid": "x"})[0], 400)
+        self.assertEqual(self.post(url, {"action": "explode", "txid": self.txid})[0], 400)
+        self.assertEqual(self.post(url, ["change"])[0], 400)
+
+    def test_the_side_folder_must_not_be_a_folder_that_is_read(self):
+        args = argparse.Namespace(copy_dir=self.patterns, site_outbox=[("AGR-MEN-01", self.outbox)],
+                                  tamper_dir=os.path.join(self.outbox, "originals"))
+        with self.assertRaises(SystemExit):
+            server.make_tamperer(args, reader.Reader(self.kupo, FakeTip(), gateways=SITES, log=lambda m: None))
+        args.tamper_dir = self.side
+        self.assertIsInstance(server.make_tamperer(args, reader.Reader(self.kupo, FakeTip(), gateways=SITES, log=lambda m: None)),
+                              tamper.Tamper)
+        args.copy_dir = []
+        with self.assertRaises(SystemExit):
+            server.make_tamperer(args, reader.Reader(self.kupo, FakeTip(), gateways=SITES, log=lambda m: None))
+
+    def test_the_option_of_the_server_and_of_sites_sh(self):
+        done = subprocess.run([sys.executable, os.path.join(server.HERE, "server.py"), "--help"],
+                              capture_output=True, text=True, timeout=30)
+        self.assertIn("--tamper-dir", done.stdout)
+        done = subprocess.run(["bash", os.path.join(DEMO, "sites.sh"), "start", "--dry-run"], capture_output=True,
+                              text=True, timeout=60, env=dict(os.environ, CHAIN_HOST="local"))
+        self.assertIn("--tamper-dir /tmp/sites-logs/tamper", done.stdout.replace("\\", ""))
 
 
 # ---- what the page says about the buttons
